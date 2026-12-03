@@ -7,6 +7,7 @@ import { ApiError, get, put } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import { useSession } from "../../lib/session";
 import type { StringKey } from "../../lib/strings";
+import { LotRulesTab } from "./LotRules";
 
 export interface OrderTemplate {
   id: string; kind: "packaging" | "manufacturing"; name: string; title: string; format_number: string | null; number_pattern: string;
@@ -70,10 +71,10 @@ export function OrderTemplatesTab() {
   const { me } = useSession();
   const admin = !!me?.user.is_tenant_admin;
   const data = useLoad(() => get<Vocab>("/api/order-templates"));
-  const [kind, setKind] = useState<"packaging" | "manufacturing">("packaging");
+  const [kind, setKind] = useState<"packaging" | "manufacturing" | "lots">("packaging");
   const tpl = useMemo(() => data.data?.items.find((x) => x.kind === kind && x.is_default) ?? data.data?.items.find((x) => x.kind === kind), [data.data, kind]);
   if (data.error) return <LoadError error={data.error} onRetry={data.reload} />;
-  if (!data.data || !tpl) return <div className="skeleton" style={{ width: "40%" }} />;
+  if (!data.data || (!tpl && kind !== "lots")) return <div className="skeleton" style={{ width: "40%" }} />;
   return (
     <div className="stack">
       <p className="muted" style={{ margin: 0 }}>{t("ot.lead")}</p>
@@ -82,8 +83,10 @@ export function OrderTemplatesTab() {
         {(["packaging", "manufacturing"] as const).map((k) => (
           <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)}>{t(`ot.kind.${k}` as StringKey)}</button>
         ))}
+        <button type="button" aria-pressed={kind === "lots"} onClick={() => setKind("lots")}>{t("lr.tab")}</button>
       </div>
-      <Editor key={tpl.id + tpl.kind} tpl={tpl} vocab={data.data} readOnly={!admin} onSaved={() => data.reload()} />
+      {kind === "lots" ? <LotRulesTab readOnly={!admin} />
+        : tpl && <Editor key={tpl.id + tpl.kind} tpl={tpl} vocab={data.data} readOnly={!admin} onSaved={() => data.reload()} />}
     </div>
   );
 }

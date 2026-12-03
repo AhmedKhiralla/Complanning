@@ -141,7 +141,8 @@ def save_demand(call: Call):
 
 # ================================================================== stock
 STOCK_SQL = """
-SELECT s.id, s.item_id, i.code, i.name_en, i.name_ar, i.type, u.code AS uom, s.lot_no, s.status, s.quantity,
+SELECT s.id, s.item_id, i.code, i.name_en, i.name_ar, i.type, u.code AS uom, s.lot_no, s.qc_number, s.supplier, s.supplier_lot,
+       s.status, s.quantity,
        s.manufactured_on, s.expires_on, s.assay_pct, s.lod_pct, s.notes, s.updated_at
   FROM stock_lots s JOIN items i ON i.id = s.item_id JOIN uoms u ON u.id = i.stock_uom_id
 """
@@ -149,6 +150,9 @@ SELECT s.id, s.item_id, i.code, i.name_en, i.name_ar, i.type, u.code AS uom, s.l
 
 class StockFields(BaseModel):
     lot_no: str | None = Field(default=None, max_length=40)
+    qc_number: str | None = Field(default=None, max_length=40)
+    supplier: str | None = Field(default=None, max_length=120)
+    supplier_lot: str | None = Field(default=None, max_length=60)
     status: Literal["released", "quarantine", "rejected"] = "released"
     quantity: Decimal = Field(ge=0, le=Decimal("1e12"))
     manufactured_on: dt.date | None = None
@@ -157,7 +161,7 @@ class StockFields(BaseModel):
     lod_pct: Decimal | None = Field(default=None, ge=0, lt=100)
     notes: str | None = Field(default=None, max_length=300)
 
-    @field_validator("lot_no", "notes", mode="before")
+    @field_validator("lot_no", "qc_number", "supplier", "supplier_lot", "notes", mode="before")
     @classmethod
     def _blank(cls, v):
         return None if isinstance(v, str) and not v.strip() else (v.strip() if isinstance(v, str) else v)
@@ -175,7 +179,7 @@ def _check_stock(b: StockFields) -> None:
 def _dup(e: Exception):
     if getattr(e, "sqlstate", None) == "23505":
         raise ApiError(409, "duplicate", "Some fields need attention.",
-                       fields={"lot_no": "This item already has this lot with this status. Edit that line instead."})
+                       fields={"lot_no": "This item already has this lot and QC number with this status. Edit that line instead."})
     raise e
 
 
@@ -198,10 +202,11 @@ def create_stock(call: Call):
     if not call.tx.val("SELECT 1 FROM items WHERE id = %s::uuid", b.item_id):
         raise ApiError(422, "invalid", "Some fields need attention.", fields={"item_id": "Choose an item."})
     try:
-        row = call.tx.one("INSERT INTO stock_lots (tenant_id, site_id, item_id, lot_no, status, quantity, manufactured_on, expires_on,"
-                          " assay_pct, lod_pct, notes) VALUES (%s, %s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
-                          call.tenant_id, sid, b.item_id, b.lot_no, b.status, b.quantity, b.manufactured_on, b.expires_on,
-                          b.assay_pct, b.lod_pct, b.notes)
+        row = call.tx.one("INSERT INTO stock_lots (tenant_id, site_id, item_id, lot_no, qc_number, supplier, supplier_lot, status,"
+                          " quantity, manufactured_on, expires_on, assay_pct, lod_pct, notes)"
+                          " VALUES (%s, %s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                          call.tenant_id, sid, b.item_id, b.lot_no, b.qc_number, b.supplier, b.supplier_lot, b.status, b.quantity,
+                          b.manufactured_on, b.expires_on, b.assay_pct, b.lod_pct, b.notes)
     except Exception as e:
         _dup(e)
     return call.tx.one(STOCK_SQL + " WHERE s.id = %s", row["id"])
@@ -216,9 +221,10 @@ def update_stock(call: Call):
     b: StockFields = call.body
     _check_stock(b)
     try:
-        call.tx.x("UPDATE stock_lots SET lot_no = %s, status = %s, quantity = %s, manufactured_on = %s, expires_on = %s,"
-                  " assay_pct = %s, lod_pct = %s, notes = %s WHERE id = %s",
-                  b.lot_no, b.status, b.quantity, b.manufactured_on, b.expires_on, b.assay_pct, b.lod_pct, b.notes, s["id"])
+        call.tx.x("UPDATE stock_lots SET lot_no = %s, qc_number = %s, supplier = %s, supplier_lot = %s, status = %s, quantity = %s,"
+                  " manufactured_on = %s, expires_on = %s, assay_pct = %s, lod_pct = %s, notes = %s WHERE id = %s",
+                  b.lot_no, b.qc_number, b.supplier, b.supplier_lot, b.status, b.quantity, b.manufactured_on, b.expires_on,
+                  b.assay_pct, b.lod_pct, b.notes, s["id"])
     except Exception as e:
         _dup(e)
     return call.tx.one(STOCK_SQL + " WHERE s.id = %s", s["id"])
@@ -269,7 +275,8 @@ def requirements(call: Call):
 DEMAND_COLUMNS = [("Product code", True), ("Market", True), ("Month (YYYY-MM)", True), ("Quantity", True),
                   ("Due date (YYYY-MM-DD)", False), ("Notes", False)]
 STOCK_COLUMNS = [("Item code", True), ("Lot number", False), ("Status", True), ("Quantity", True),
-                 ("Manufactured on", False), ("Expires on", False), ("Assay (%)", False), ("LOD (%)", False), ("Notes", False)]
+                 ("Manufactured on", False), ("Expires on", False), ("Assay (%)", False), ("LOD (%)", False), ("Notes", False),
+                 ("QC number", False), ("Supplier", False), ("Supplier lot", False)]
 
 
 def _template(entity: str) -> Response:
@@ -285,10 +292,14 @@ def _template(entity: str) -> Response:
                  "Month of the demand, for example 2026-12.", "Quantity in the product's stock unit. 0 removes the month.",
                  "Optional. A date in the same month when the order must ship; otherwise the end of the month.", "Optional."]
     else:
-        ws.append(["RM-EXAMPLE", "L2611-004", "Released", 250, "2026-10-01", "2028-09-30", 99.6, 0.4, ""])
+        ws.append(["RM-EXAMPLE", "L2611-004", "Released", 250, "2026-10-01", "2028-09-30", 99.6, 0.4, "", "QC-26-0412",
+                   "Example Chemicals Ltd", "EC-240915"])
         hints = ["Code of any item.", "Optional, up to 40 characters.", "Released, Quarantine (waiting for QC) or Rejected.",
                  "Quantity in the item's stock unit.", "Optional date.", "Optional date.",
-                 "Optional. Assay of the lot, used for assay compensation.", "Optional. Loss on drying of the lot.", "Optional."]
+                 "Optional. Assay of the lot, used for assay compensation.", "Optional. Loss on drying of the lot.", "Optional.",
+                 "Optional. Your own QC or receiving number for this shipment; tells shipments apart when there is no batch number.",
+                 "Optional. Who supplied the lot; used by the rule 'one supplier per order line'.",
+                 "Optional. The supplier's own batch number."]
     _autosize(ws)
     guide = wb.create_sheet("How to fill")
     guide.append(["Column", "What to enter"])
@@ -439,9 +450,12 @@ def import_stock(call: Call, sid: str, commit: bool) -> dict:
                 except Exception:
                     problems.append(f"{h}: not a valid percentage.")
         rec["notes"] = str(r["Notes"])[:300] if r.get("Notes") is not None else None
-        key = (rec["item_id"], rec["lot_no"] or "", rec["status"])
+        for h, f, size in (("QC number", "qc_number", 40), ("Supplier", "supplier", 120), ("Supplier lot", "supplier_lot", 60)):
+            v = r.get(h)
+            rec[f] = str(v).strip()[:size] if v is not None and str(v).strip() else None
+        key = (rec["item_id"], rec["lot_no"] or "", rec["qc_number"] or "", rec["status"])
         if not problems and key in seen:
-            problems.append("This item, lot and status appear more than once in the file.")
+            problems.append("This item, lot, QC number and status appear more than once in the file.")
         seen.add(key)
         if problems:
             errors.append({"row": n, "code": code or None, "problems": problems})
@@ -452,10 +466,12 @@ def import_stock(call: Call, sid: str, commit: bool) -> dict:
     if commit and not errors:
         call.tx.x("DELETE FROM stock_lots WHERE site_id = %s::uuid", sid)
         for rec in recs:
-            call.tx.x("INSERT INTO stock_lots (tenant_id, site_id, item_id, lot_no, status, quantity, manufactured_on, expires_on,"
-                      " assay_pct, lod_pct, notes) VALUES (%s, %s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s)",
-                      call.tenant_id, sid, rec["item_id"], rec["lot_no"], rec["status"], rec["quantity"], rec["manufactured_on"],
-                      rec["expires_on"], rec["assay_pct"], rec["lod_pct"], rec["notes"])
+            call.tx.x("INSERT INTO stock_lots (tenant_id, site_id, item_id, lot_no, qc_number, supplier, supplier_lot, status, quantity,"
+                      " manufactured_on, expires_on, assay_pct, lod_pct, notes)"
+                      " VALUES (%s, %s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                      call.tenant_id, sid, rec["item_id"], rec["lot_no"], rec["qc_number"], rec["supplier"], rec["supplier_lot"],
+                      rec["status"], rec["quantity"], rec["manufactured_on"], rec["expires_on"], rec["assay_pct"], rec["lod_pct"],
+                      rec["notes"])
         call.tx.x("UPDATE sites SET stock_as_of = current_date WHERE id = %s::uuid", sid)
         call.tx.event("IMPORT", "stock_lots", None, "stock import", {"rows": len(recs), "replaced": current})
         summary["committed"] = True
@@ -483,7 +499,7 @@ def export(call: Call, entity: str, sid: str) -> Response:
         for r in call.tx.q(STOCK_SQL + " WHERE s.site_id = %s::uuid ORDER BY i.code, s.status, s.lot_no", sid):
             f = lambda v: float(v) if v is not None else None
             ws.append([r["code"], r["lot_no"], STATUS_NAMES[r["status"]], float(r["quantity"]), r["manufactured_on"], r["expires_on"],
-                       f(r["assay_pct"]), f(r["lod_pct"]), r["notes"]])
+                       f(r["assay_pct"]), f(r["lod_pct"]), r["notes"], r["qc_number"], r["supplier"], r["supplier_lot"]])
     _style_header(ws)
     _autosize(ws)
     stamp = call.tx.val("SELECT to_char(now(), 'YYYYMMDD-HH24MI')")

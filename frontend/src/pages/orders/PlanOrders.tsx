@@ -1,12 +1,13 @@
 /* Plan › Orders: batch numbers, and manufacturing / packaging orders per batch, made for one batch, a product or all. */
 import { useEffect, useMemo, useState } from "react";
-import { LuFileText, LuFileType, LuHash, LuPenLine, LuPlus, LuRefreshCw, LuSend, LuTrash2, LuX } from "react-icons/lu";
+import { LuBoxes, LuFileText, LuFileType, LuHash, LuPenLine, LuPlus, LuRefreshCw, LuSend, LuTrash2, LuX } from "react-icons/lu";
 import { TypeBadge } from "../../components/master";
 import { Badge, Button, Dialog, Field, LoadError, Notice, SelectField, Switch, TextField, errorText, useLoad, useToast } from "../../components/ui";
 import { get, post, put } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import type { StringKey } from "../../lib/strings";
 import { nameOf, type ItemType } from "../../lib/types";
+import { OrderLotsSheet } from "./OrderLots";
 
 type Kind = "manufacturing" | "packaging";
 const KINDS: Kind[] = ["manufacturing", "packaging"];
@@ -14,6 +15,7 @@ interface Order {
   id: string; kind: Kind; number: string; batch_number: string; status: "draft" | "approved" | "issued" | "cancelled"; revision: number;
   item_id: string; ordinal: number; batch_id: string | null; levels: string[]; esign: boolean; outdated: boolean; cancel_reason: string | null;
   signatures: { level: number; title: string; user_id: string; user_name: string; signed_at: string }[];
+  lot_issues: number | null;
 }
 interface Batch {
   id: string; batch_no: string; item_id: string; code: string; name_en: string; name_ar: string | null; type: ItemType; uom: string;
@@ -35,7 +37,8 @@ export function PlanOrders({ plan, tz, canPlan, onChanged }: {
   const [product, setProduct] = useState("");
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [kindFilter, setKindFilter] = useState<"" | Kind>("");
-  const [dialog, setDialog] = useState<null | "create" | "sign" | "cancel" | "reissue">(null);
+  const [dialog, setDialog] = useState<null | "create" | "sign" | "cancel" | "reissue" | "pick">(null);
+  const [lotsOf, setLotsOf] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -92,6 +95,8 @@ export function PlanOrders({ plan, tz, canPlan, onChanged }: {
                 const ids = selectedOrders.filter((o) => (o.status === "draft" && !o.esign) || o.status === "approved").map((o) => o.id);
                 await post("/api/orders/issue", { order_ids: ids }); toast(t("po.issued", { n: ids.length }));
               })}>{t("po.issue")}</Button>}
+            {canPlan && selectedOrders.some((o) => o.status === "draft") &&
+              <Button icon={<LuBoxes />} onClick={() => setDialog("pick")}>{t("lots.pickAgain")}</Button>}
             {canPlan && selectedOrders.some((o) => o.status === "approved" || o.status === "issued") &&
               <Button icon={<LuRefreshCw />} onClick={() => setDialog("reissue")}>{t("po.reissue")}</Button>}
             {canPlan && selectedOrders.length > 0 && <Button icon={<LuX />} onClick={() => setDialog("cancel")}>{t("po.cancel")}</Button>}
@@ -124,7 +129,7 @@ export function PlanOrders({ plan, tz, canPlan, onChanged }: {
                   onSaved={() => { data.reload(); onChanged(); toast(t("po.numberSaved")); }} onError={setErr} /></td>
                 {KINDS.map((k) => {
                   const o = os.find((x) => x.kind === k);
-                  return <td key={k}>{o ? <OrderCell o={o} /> : <span className="subtle">{t("po.none")}</span>}</td>;
+                  return <td key={k}>{o ? <OrderCell o={o} onLots={() => setLotsOf(o.id)} /> : <span className="subtle">{t("po.none")}</span>}</td>;
                 })}
               </tr>
             );
@@ -136,6 +141,9 @@ export function PlanOrders({ plan, tz, canPlan, onChanged }: {
         onClose={() => setDialog(null)} onDone={() => { setDialog(null); data.reload(); onChanged(); }} />}
       {dialog === "sign" && <SignDialog orders={selectedOrders.filter((o) => o.status === "draft" && o.esign)}
         onClose={() => setDialog(null)} onDone={() => { setDialog(null); data.reload(); }} />}
+      {dialog === "pick" && <PickDialog planId={plan.id} orders={selectedOrders.filter((o) => o.status === "draft")}
+        onClose={() => setDialog(null)} onDone={() => { setDialog(null); data.reload(); }} />}
+      {lotsOf && <OrderLotsSheet orderId={lotsOf} canPlan={canPlan} onClose={() => setLotsOf(null)} onChanged={data.reload} />}
       {(dialog === "cancel" || dialog === "reissue") && <ReasonDialog kind={dialog}
         orders={dialog === "cancel" ? selectedOrders : selectedOrders.filter((o) => o.status === "approved" || o.status === "issued")}
         onClose={() => setDialog(null)} onDone={() => { setDialog(null); data.reload(); }} />}
@@ -143,13 +151,16 @@ export function PlanOrders({ plan, tz, canPlan, onChanged }: {
   );
 }
 
-function OrderCell({ o }: { o: Order }) {
+function OrderCell({ o, onLots }: { o: Order; onLots: () => void }) {
   const { t } = useI18n();
   return (
     <div className="po-cell">
       <span className="mono-id">{o.number}</span>
       <span className="row" style={{ gap: 6, flexWrap: "wrap" }}>
         <Badge tone={tone(o.status)}>{t(`po.st.${o.status}` as StringKey)}</Badge>
+        <button type="button" className={`lot-chip${o.lot_issues ? " warn" : ""}`} onClick={onLots}
+          title={o.lot_issues ? t("lots.issues", { n: o.lot_issues }) : t("lots.open")}>
+          <LuBoxes aria-hidden />{o.lot_issues ? t("lots.chipIssues", { n: o.lot_issues }) : t("lots.chip")}</button>
         {o.esign && o.status === "draft" && o.levels.length > 0 &&
           <span className="small subtle" title={o.signatures.map((s) => `${s.title}: ${s.user_name}`).join("\n")}>{t("po.signedOf", { n: o.signatures.length, of: o.levels.length })}</span>}
         {o.revision > 0 && <span className="small subtle">{t("po.rev", { n: o.revision })}</span>}
@@ -336,3 +347,25 @@ function ReasonDialog({ kind, orders, onClose, onDone }: { kind: "cancel" | "rei
   );
 }
 
+function PickDialog({ planId, orders, onClose, onDone }: { planId: string; orders: Order[]; onClose: () => void; onDone: () => void }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const [reset, setReset] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <Dialog title={t("lots.pickTitle", { n: orders.length })} onClose={onClose} footer={<>
+      <Button onClick={onClose}>{t("common.cancel")}</Button>
+      <Button variant="primary" busy={busy} onClick={async () => {
+        setBusy(true); setErr(null);
+        try { await post(`/api/plans/${planId}/orders/pick-lots`, { ids: orders.map((o) => o.id), reset }); toast(t("lots.picked")); onDone(); }
+        catch (e) { setErr(errorText(e, t)); } finally { setBusy(false); }
+      }}>{t("lots.pickAgain")}</Button></>}>
+      <div className="stack">
+        <p className="small muted" style={{ margin: 0 }}>{t("lots.pickLead")}</p>
+        {err && <Notice tone="danger">{err}</Notice>}
+        <div className="row" style={{ gap: 10 }}><Switch label={t("lots.reset")} checked={reset} onChange={setReset} /><span className="small">{t("lots.reset")}</span></div>
+      </div>
+    </Dialog>
+  );
+}

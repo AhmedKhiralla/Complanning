@@ -14,7 +14,7 @@ import { ITEM_TYPES, nameOf, type ItemRow, type ItemType } from "../../lib/types
 type Status = "released" | "quarantine" | "rejected";
 interface Lot {
   id: string; item_id: string; code: string; name_en: string; name_ar: string | null; type: ItemType; uom: string;
-  lot_no: string | null; status: Status; quantity: number; manufactured_on: string | null; expires_on: string | null;
+  lot_no: string | null; qc_number: string | null; supplier: string | null; supplier_lot: string | null; status: Status; quantity: number; manufactured_on: string | null; expires_on: string | null;
   assay_pct: number | null; lod_pct: number | null; notes: string | null;
 }
 const STATUSES: Status[] = ["released", "quarantine", "rejected"];
@@ -27,7 +27,8 @@ function StockSheet({ siteId, lot, items, onClose, onSaved }: { siteId: string; 
   const toast = useToast();
   const lots = useFeature()("lot_stock");
   const [f, setF] = useState({
-    item_id: lot?.item_id ?? "", lot_no: lot?.lot_no ?? "", status: (lot?.status ?? "released") as Status, quantity: str(lot?.quantity),
+    item_id: lot?.item_id ?? "", lot_no: lot?.lot_no ?? "", qc_number: lot?.qc_number ?? "", supplier: lot?.supplier ?? "",
+    supplier_lot: lot?.supplier_lot ?? "", status: (lot?.status ?? "released") as Status, quantity: str(lot?.quantity),
     manufactured_on: lot?.manufactured_on ?? "", expires_on: lot?.expires_on ?? "", assay_pct: str(lot?.assay_pct), lod_pct: str(lot?.lod_pct), notes: lot?.notes ?? "",
   });
   const [errs, setErrs] = useState<Record<string, string>>({});
@@ -38,7 +39,7 @@ function StockSheet({ siteId, lot, items, onClose, onSaved }: { siteId: string; 
   const isRaw = item?.type === "raw_material";
   const submit = async () => {
     setBusy(true); setErrs({}); setGeneral(null);
-    const body = { lot_no: f.lot_no || null, status: f.status, quantity: numOrNull(f.quantity) ?? 0, manufactured_on: f.manufactured_on || null,
+    const body = { lot_no: f.lot_no || null, qc_number: f.qc_number || null, supplier: f.supplier || null, supplier_lot: f.supplier_lot || null, status: f.status, quantity: numOrNull(f.quantity) ?? 0, manufactured_on: f.manufactured_on || null,
       expires_on: f.expires_on || null, assay_pct: numOrNull(f.assay_pct), lod_pct: numOrNull(f.lod_pct), notes: f.notes || null };
     try {
       if (lot) await put(`/api/stock/${lot.id}`, body);
@@ -61,6 +62,11 @@ function StockSheet({ siteId, lot, items, onClose, onSaved }: { siteId: string; 
         {lots && <TextField label={t("stock.lot")} value={f.lot_no} maxLength={40} dir="ltr" onChange={(v) => setF({ ...f, lot_no: v })} error={errs.lot_no} />}
         <NumberField label={t("stock.qty")} value={f.quantity} min={0} suffix={item?.stock_uom} onChange={(v) => setF({ ...f, quantity: v })} error={errs.quantity} required />
       </div>
+      {lots && <div className="grid-2">
+        <TextField label={t("stock.qc")} hint={t("stock.qcHint")} value={f.qc_number} maxLength={40} dir="ltr" onChange={(v) => setF({ ...f, qc_number: v })} error={errs.qc_number} />
+        <TextField label={t("stock.supplier")} value={f.supplier} maxLength={120} onChange={(v) => setF({ ...f, supplier: v })} error={errs.supplier} />
+      </div>}
+      {lots && f.supplier && <TextField label={t("stock.supplierLot")} value={f.supplier_lot} maxLength={60} dir="ltr" onChange={(v) => setF({ ...f, supplier_lot: v })} />}
       <Field label={t("stock.status")} hint={f.status === "quarantine" ? t("stock.st.quarantineHint") : undefined}>{() => (
         <div className="seg" role="group" aria-label={t("stock.status")}>
           {STATUSES.map((s) => <button key={s} type="button" aria-pressed={f.status === s} onClick={() => setF({ ...f, status: s })}>{t(`stock.st.${s}` as never)}</button>)}
@@ -99,7 +105,7 @@ export function StockPage() {
   const canEdit = planSite(siteId);
   const all = data.data?.items ?? [];
   const rows = all.filter((l) => (!type || l.type === type) && (!status || l.status === status) &&
-    (!q.trim() || [l.code, l.name_en, l.name_ar ?? "", l.lot_no ?? ""].some((s) => s.toLowerCase().includes(q.trim().toLowerCase()))));
+    (!q.trim() || [l.code, l.name_en, l.name_ar ?? "", l.lot_no ?? "", l.qc_number ?? "", l.supplier ?? ""].some((s) => s.toLowerCase().includes(q.trim().toLowerCase()))));
   const groups = Array.from(new Set(rows.map((l) => l.item_id)));
   const usable = all.filter((l) => l.status !== "rejected" && l.expires_on);
   const expired = usable.filter((l) => daysTo(l.expires_on!) < 0).length;
@@ -153,11 +159,11 @@ export function StockPage() {
           <div className="table-wrap">
             <table className="table">
               <thead><tr>
-                {lots && <th>{t("stock.lot")}</th>}<th>{t("stock.status")}</th><th className="num">{t("stock.qty")}</th>
+                {lots && <><th>{t("stock.lot")}</th><th>{t("stock.supplier")}</th></>}<th>{t("stock.status")}</th><th className="num">{t("stock.qty")}</th>
                 {lots && <><th>{t("stock.made")}</th><th>{t("stock.expires")}</th><th className="num">{t("stock.assay")}</th></>}
                 <th>{t("stock.notes")}</th>
               </tr></thead>
-              {!data.data ? <LoadingRows cols={7} rows={8} /> : (
+              {!data.data ? <LoadingRows cols={8} rows={8} /> : (
                 <tbody>
                   {groups.map((iid) => {
                     const ls = rows.filter((l) => l.item_id === iid);
@@ -165,7 +171,7 @@ export function StockPage() {
                     const sum = (s: Status) => ls.filter((l) => l.status === s).reduce((a, l) => a + Number(l.quantity), 0);
                     return (
                       <Fragment key={iid}>
-                        <tr className="group-row"><td colSpan={lots ? 7 : 4}>
+                        <tr className="group-row"><td colSpan={lots ? 8 : 4}>
                           <div className="row wrap" style={{ gap: 8 }}>
                             <span className="mono-id cell-main">{it.code}</span><span className="muted small">{nameOf(it, lang)}</span><TypeBadge type={it.type} />
                             <span className="spacer" />
@@ -177,7 +183,11 @@ export function StockPage() {
                           const d = l.expires_on && l.status !== "rejected" ? daysTo(l.expires_on) : null;
                           return (
                             <tr key={l.id} className={canEdit ? "clickable" : ""} onClick={() => canEdit && setOpen(l)}>
-                              {lots && <td className="mono-id" dir="ltr" style={{ textAlign: "start" }}>{l.lot_no ?? <span className="subtle">—</span>}</td>}
+                              {lots && <>
+                                <td className="mono-id" dir="ltr" style={{ textAlign: "start" }}>{l.lot_no ?? (l.qc_number ? "" : <span className="subtle">—</span>)}
+                                  {l.qc_number && <div className="small subtle">{t("stock.qcShort")} {l.qc_number}</div>}</td>
+                                <td className="small">{l.supplier ?? <span className="subtle">—</span>}{l.supplier_lot && <div className="subtle">{l.supplier_lot}</div>}</td>
+                              </>}
                               <td><Badge tone={TONE[l.status]} dot>{t(`stock.st.${l.status}` as never)}</Badge></td>
                               <td className="num cell-main">{qty(l.quantity)} <span className="subtle small">{l.uom}</span></td>
                               {lots && <>

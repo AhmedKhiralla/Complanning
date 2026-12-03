@@ -1312,3 +1312,28 @@ body:has(.ai-fab) .content { padding-bottom: 96px; }
 .sim-key { display: inline-block; width: 22px; height: 12px; border-radius: 3px; margin-inline-end: 6px; vertical-align: -1px; }
 .sim-key.is-run { background: var(--text-2); box-shadow: 0 0 0 1.5px var(--surface), 0 0 0 3px var(--ok); }
 .sim-key.is-wait { border: 1.5px dashed var(--text-2); }
+
+/* ---------------------------------------------------------------- Lots on production orders */
+.lot-chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); background: var(--surface); color: var(--text-2);
+  border-radius: 999px; padding: 1px 8px; font: 500 11.5px/18px var(--font); cursor: pointer; }
+.lot-chip svg { width: 12px; height: 12px; }
+.lot-chip:hover { border-color: var(--brand-line); color: var(--brand); }
+.lot-chip.warn { border-color: color-mix(in srgb, var(--saffron) 60%, var(--line)); background: var(--saffron-soft); color: var(--warn); }
+.lot-line { margin: 0; }
+.lot-line.has-issues { border-inline-start: 3px solid var(--saffron); }
+.lot-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.lot-head h3 { font-size: 14px; margin: 0 0 2px; }
+.lot-name { font-weight: 500; color: var(--text-2); }
+.lot-flags { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.lot-flags li { display: flex; align-items: center; gap: 6px; }
+.lot-flags li svg { width: 14px; height: 14px; flex: none; }
+.lot-flags li.danger { color: var(--danger); }
+.lot-flags li.warn { color: var(--warn); }
+.lot-table th, .lot-table td { padding: 6px 8px; }
+.lot-edit-row { display: grid; grid-template-columns: minmax(0, 1fr) 130px auto 32px; gap: 8px; align-items: center; }
+.lot-edit-row .select { min-width: 0; }
+.lr-row { display: grid; grid-template-columns: minmax(180px, 1.3fr) minmax(220px, 1fr) auto 120px; gap: 14px; align-items: center;
+  padding: 10px 0; border-bottom: 1px solid var(--line); }
+.lr-row:last-child { border-bottom: 0; }
+@media (max-width: 900px) { .lr-row { grid-template-columns: 1fr; } .lot-edit-row { grid-template-columns: 1fr 110px auto 32px; } }
+.lot-chip { white-space: nowrap; }

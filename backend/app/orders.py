@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 from .api import ApiError
 from .defaults import effective_features
+from .lots import LOT_TYPES, flags as lot_flags, lots_of, pick, rules_for
 from .netting import line_needs, potency_factors
 from .units import UnitBook
 
@@ -28,6 +29,7 @@ COLUMNS = {
     "ser": "Ser. No.", "name": "Item Name", "code": "Item code", "qty_required": "Req. quantity",
     "qty_issued": "Issued quantity", "uom": "U/M", "lot": "Lot No.", "qc": "QC No.", "assay": "Assay / potency",
     "remarks": "Remarks", "dispensed_by": "Dispensed by", "checked_by": "Checked by",
+    "lot_qty": "Lot quantity", "supplier": "Supplier", "lot_expiry": "Lot expiry",
 }
 ITEM_TYPES = ("raw_material", "packaging", "wip", "semi_finished", "finished")
 
@@ -37,7 +39,7 @@ DEFAULTS = {
         "number_pattern": "{YY}-{MM}-{BATCH}P", "component_types": ["packaging"],
         "header_fields": ["product_name", "batch_number", "date_issued", "product_code", "batch_size", "order_number",
                           "shelf_life", "mfg_date", "exp_date"],
-        "columns": ["ser", "name", "code", "qty_required", "qty_issued", "uom", "lot", "qc"],
+        "columns": ["ser", "name", "code", "qty_required", "qty_issued", "uom", "lot", "qc", "lot_qty"],
         "signatures": ["Planning", "Production", "Quality Assurance", "Material Delivered By", "Material Received By"],
     },
     "manufacturing": {
@@ -45,7 +47,7 @@ DEFAULTS = {
         "number_pattern": "{YY}-{MM}-{BATCH}M", "component_types": ["raw_material"],
         "header_fields": ["product_name", "batch_number", "date_issued", "product_code", "batch_size", "order_number",
                           "shelf_life", "mfg_date", "exp_date"],
-        "columns": ["ser", "name", "code", "qty_required", "qty_issued", "uom", "lot", "qc"],
+        "columns": ["ser", "name", "code", "qty_required", "qty_issued", "uom", "lot", "qc", "lot_qty"],
         "signatures": ["Planning", "Production", "Quality Assurance", "Material Delivered By", "Material Received By"],
     },
 }
@@ -139,6 +141,19 @@ def build_content(tx, order: dict, template: dict, plan: dict | None, site: dict
         })
         lines = material_lines(tx, site, plan, batch, template["component_types"])
         del end
+    issues = 0
+    if batch and order.get("id"):
+        detail = lot_detail(tx, str(order["id"]), str(site["id"]), batch_start(batch, site), lines)
+        issues = sum(len(d["flags"]) for d in detail)
+        lines = printed_rows(lines, detail)
+        if "lot_qty" not in {c["key"] for c in template["columns"]}:
+            # Without a lot quantity column, a material split over lots shows each lot's share next to its number.
+            for ln in lines:
+                if ln.get("_multi") and ln.get("lot_qty"):
+                    ln["lot"] = f"{ln['lot']} ({ln['lot_qty']})" if ln.get("lot") else ln.get("lot", "")
+                    if not ln.get("lot"):
+                        ln["qc"] = f"{ln['qc']} ({ln['lot_qty']})"
+    lines = [{k: v for k, v in ln.items() if not k.startswith("_")} for ln in lines]
     values.update({
         "product_name": item["name_en"], "product_code": item["code"], "batch_number": order["batch_number"],
         "date_issued": _date(issued_on), "order_number": order["number"], "shelf_life": _shelf(item["shelf_life_months"]),
@@ -149,7 +164,7 @@ def build_content(tx, order: dict, template: dict, plan: dict | None, site: dict
                                               "header_fields", "columns", "signatures", "remarks_label", "remarks_lines",
                                               "footer_note", "require_esign")},
         "number": order["number"], "batch_number": order["batch_number"], "values": values, "lines": lines,
-        "issued_on": issued_on.isoformat(),
+        "issued_on": issued_on.isoformat(), "lot_issues": issues,
     }
 
 
@@ -169,7 +184,7 @@ def material_lines(tx, site: dict, plan: dict | None, batch: dict, types: list[s
                               feats.get("assay_compensation", True))
     needs, _probs = line_needs(book, lines, Decimal(str(batch["quantity"])) / expected, feats, factors)
     comps = {str(r["id"]): r for r in tx.q(
-        "SELECT i.id, i.code, i.name_en, i.type, u.code AS uom FROM items i JOIN uoms u ON u.id = i.stock_uom_id"
+        "SELECT i.id, i.code, i.name_en, i.type, i.not_stock_controlled, u.code AS uom FROM items i JOIN uoms u ON u.id = i.stock_uom_id"
         " WHERE i.id = ANY(string_to_array(%s, ',')::uuid[])", ",".join(str(l["component_item_id"]) for l in lines))}
     out = []
     for l, need in needs:
@@ -178,10 +193,98 @@ def material_lines(tx, site: dict, plan: dict | None, batch: dict, types: list[s
             continue
         f = factors.get(str(l["component_item_id"])) if l["assay_compensated"] else None
         out.append({"name": c["name_en"], "code": c["code"], "qty_required": _num(need), "uom": c["uom"],
-                    "assay": f"× {_num(f, 4)}" if f else ""})
+                    "assay": f"× {_num(f, 4)}" if f else "", "_item_id": str(c["id"]), "_need": need,
+                    "_lots": c["type"] in LOT_TYPES and not c["not_stock_controlled"]})
     for i, r in enumerate(out, start=1):
         r["ser"] = str(i)
     return out
+
+
+# ------------------------------------------------------------------ lots on orders
+def batch_start(batch: dict | None, site: dict) -> dt.date | None:
+    if not batch or not batch.get("start_at"):
+        return None
+    return batch["start_at"].astimezone(ZoneInfo(site.get("timezone") or "UTC")).date()
+
+
+PICK_SQL = """
+SELECT p.id, p.item_id, p.stock_lot_id, p.quantity, p.picked_by, s.lot_no, s.qc_number, s.supplier, s.supplier_lot, s.status,
+       s.expires_on, s.manufactured_on, s.quantity AS lot_quantity,
+       s.quantity - coalesce((SELECT sum(q.quantity) FROM order_lot_picks q JOIN production_orders o ON o.id = q.order_id
+                               WHERE q.stock_lot_id = s.id AND o.status <> 'cancelled' AND q.order_id <> p.order_id), 0) AS free
+  FROM order_lot_picks p LEFT JOIN stock_lots s ON s.id = p.stock_lot_id
+ WHERE p.order_id = %s::uuid
+ ORDER BY p.created_at, s.expires_on NULLS LAST, s.qc_number, s.lot_no
+"""
+
+
+def lot_detail(tx, order_id: str, site_id: str, start: dt.date | None, lines: list[dict]) -> list[dict]:
+    """For each lot-controlled material line: its rule, the lots picked and what is wrong."""
+    ctl = [ln for ln in lines if ln.get("_lots")]
+    if not ctl:
+        return []
+    rules = rules_for(tx, [ln["_item_id"] for ln in ctl])
+    rows = tx.q(PICK_SQL, order_id)
+    out = []
+    for ln in ctl:
+        mine = [r for r in rows if str(r["item_id"]) == ln["_item_id"]]
+        picks = [r for r in mine if r["stock_lot_id"]]
+        emptied = any(r["stock_lot_id"] is None for r in mine)
+        out.append({"item_id": ln["_item_id"], "code": ln["code"], "name": ln["name"], "uom": ln["uom"],
+                    "need": float(ln["_need"]), "rule": rules[ln["_item_id"]], "emptied": emptied,
+                    "picks": [{"id": str(r["id"]), "stock_lot_id": str(r["stock_lot_id"]), "quantity": float(r["quantity"]),
+                               "picked_by": r["picked_by"], "lot_no": r["lot_no"], "qc_number": r["qc_number"],
+                               "supplier": r["supplier"], "supplier_lot": r["supplier_lot"], "status": r["status"],
+                               "expires_on": r["expires_on"], "free": float(r["free"])} for r in picks],
+                    "flags": lot_flags(Decimal(ln["_need"]), picks, rules[ln["_item_id"]], start, ln["uom"], emptied)})
+    return out
+
+
+def printed_rows(lines: list[dict], detail: list[dict]) -> list[dict]:
+    """Material lines as printed: one row per lot, the material's own fields on its first row."""
+    by_item = {d["item_id"]: d for d in detail}
+    out = []
+    for ln in lines:
+        d = by_item.get(ln.get("_item_id"))
+        if not d or not d["picks"]:
+            row = dict(ln)
+            if d:
+                row["remarks"] = " ".join(f["text"] for f in d["flags"] if f["kind"] in ("short", "no_lots"))
+            out.append(row)
+            continue
+        multi = len(d["picks"]) > 1
+        for k, p in enumerate(d["picks"]):
+            lot = {"lot": p["lot_no"] or "", "qc": p["qc_number"] or "", "supplier": p["supplier"] or "",
+                   "lot_qty": _num(Decimal(str(p["quantity"]))), "lot_expiry": _month(p["expires_on"]), "_multi": multi}
+            if k == 0:
+                row = {**ln, **lot}
+                short = [f["text"] for f in d["flags"] if f["kind"] == "short"]
+                if short:
+                    row["remarks"] = " ".join(short)
+            else:
+                row = {**lot, "_cont": True}
+            out.append(row)
+    return out
+
+
+def auto_pick(tx, tenant_id, user_id, order: dict, site: dict, batch: dict, lines: list[dict], reset: bool = False) -> None:
+    """Pick lots for the order's lot-controlled lines. Lines the planner set by hand stay, unless reset."""
+    ctl = [ln for ln in lines if ln.get("_lots")]
+    if not ctl:
+        return
+    start = batch_start(batch, site)
+    rules = rules_for(tx, [ln["_item_id"] for ln in ctl])
+    oid = str(order["id"])
+    for ln in ctl:
+        iid = ln["_item_id"]
+        if not reset and tx.val("SELECT 1 FROM order_lot_picks WHERE order_id = %s::uuid AND item_id = %s::uuid"
+                                " AND picked_by = 'user' LIMIT 1", oid, iid):
+            continue
+        tx.x("DELETE FROM order_lot_picks WHERE order_id = %s::uuid AND item_id = %s::uuid", oid, iid)
+        for lot, q in pick(lots_of(tx, str(site["id"]), iid, oid), Decimal(ln["_need"]), rules[iid], start):
+            tx.x("INSERT INTO order_lot_picks (tenant_id, order_id, item_id, stock_lot_id, quantity, picked_by, created_by)"
+                 " VALUES (%s, %s::uuid, %s::uuid, %s, %s, 'auto', %s)", tenant_id, oid, iid, lot["id"],
+                 q.quantize(Decimal("0.001")), user_id)
 
 
 def has_components(tx, batch: dict, types: list[str]) -> bool:

@@ -483,10 +483,12 @@ Rows appear for each active finished product in each active market it is sold in
 | Status: Rejected | Never used. Kept for the record. |
 | Quantity | In the item's stock unit. |
 | Lot, manufactured, expires | Shown when stock by lot is on. Lots expired by the start of a plan are not used. Lots expiring within 90 days are flagged. |
+| QC number | Your own QC or receiving number for the shipment. It tells shipments apart, also packaging lots without a batch number or with the same batch number received at different times. Shown under the lot. |
+| Supplier, supplier's batch number | Who supplied the lot. Used by the lot rule **One supplier per order line** (12.8). |
 | Assay, LOD | For assay-compensated materials; reference for dispensing. |
 | Stock counted on | The date of your count or warehouse export. Set it whenever you update stock, so everyone knows how current it is. |
 
-An item can have several lines; the same lot can appear once per status. **Add stock line** adds one; click a line to edit or remove it.
+An item can have several lines; the same lot and QC number can appear once per status. **Add stock line** adds one; click a line to edit or remove it.
 
 ### 10.3 Net requirements
 
@@ -687,6 +689,25 @@ A released plan issues **manufacturing orders** (raw materials, for dispensing) 
 
 **Templates** (Company settings › **Production orders**, administrators): one per kind, with the title, **Format number** (printed on every page), page orientation, logo, footer note, the **Number pattern** for order numbers (`{BATCH}`, `{YY}`, `{MM}`, `{DD}`, `{CODE}`, `{SEQ:4}`), the header fields and their labels and order, how many fields per row, the material table columns and their labels and order, which material types are listed, the approval levels and their titles, **Electronic approval in Complanning**, and the remarks heading and blank lines. **Preview** shows a sample order with the template as edited. Orders keep the layout they were approved or issued with.
 
+### 12.8 Lots on production orders
+
+When orders are created, Complanning picks the stock lots for each raw and packaging material line: **first expiry, first out**, from **released** stock still in date on the batch's planned start, after what other open orders already hold, and in planned start order, so earlier batches take the earlier lots. A **shipment** is one stock lot, told apart by its batch number or its **QC number**.
+
+**Lot rules** (Company settings › Production orders › **Lots**, administrators):
+
+| Setting | Effect |
+| --- | --- |
+| Different suppliers on one order line | On: lots may come from several suppliers. Off: **One supplier per order line**; the supplier that can cover the whole need is chosen, or the one covering most, and the line is flagged short. |
+| Most shipments per order line | The most lots one material line may take; empty means no limit. When the earliest-expiring lots would need more, the fewest lots that cover the need are taken instead. |
+| By type of material | One rule for raw materials and one for packaging materials. |
+| Exceptions per item | A rule for one material that overrides its type, for example an API from one supplier and one lot only. |
+
+**Checking and changing lots.** On the plan's **Orders** tab each order shows **Lots**, or **N to check** in orange when something needs attention. Click it to see each material: what is needed, the rule, the lots picked (batch and QC number, supplier, expiry, quantity) and the problems: no lots picked, short by a quantity, more than needed, too many shipments, more than one supplier, a lot not released, a lot expiring before the batch starts, or more than is left in a lot after other orders. On **draft** orders, **Change lots** lets the planner choose lots and quantities by hand (any lot of the material can be chosen; problems are flagged, not blocked). Lines set by hand are marked **By hand**; leaving a line empty on purpose is kept.
+
+**Pick lots again** (select orders, then the button) picks lots again for the selected drafts, earliest batch first, for example after a new stock import or a rule change. Lines set by hand stay unless **Also replace lots set by hand** is on. Importing stock removes the lots picked on draft orders (the stock lines are replaced); pick again after an import. Approved and issued orders keep the lots printed on them; **Reissue** copies them to the new revision.
+
+**On the printed order** each lot is a row under its material: **Lot No.**, **QC No.**, **Supplier**, **Lot quantity** and **Lot expiry** come from the lots picked (add these columns in the template if they are missing; new companies have **Lot quantity**). Without a Lot quantity column, a material split over several lots shows each lot's quantity in brackets after its number. A short line says so in **Remarks**.
+
 ## 13. Excel import and export, sample data and the Assistant
 
 ### 13.1 Excel import
@@ -700,7 +721,7 @@ Import always runs in two steps: **Check file** shows how many rows will be crea
 | Items | Item code | New codes are created, existing ones updated. Type and stock unit of existing items cannot change by import. |
 | Machines | Machine code, at the selected site | New codes created, existing updated. |
 | Sales plan | Product, market and month | A quantity of 0 removes that month. The product must be sold in the market. Due dates must fall in the month. |
-| Stock | Not matched: replaces | The file replaces all stock lines of the site, and the stock date becomes today. Statuses are Released, Quarantine or Rejected. |
+| Stock | Not matched: replaces | The file replaces all stock lines of the site, and the stock date becomes today. Statuses are Released, Quarantine or Rejected. Optional columns QC number, Supplier and Supplier lot. Lots picked on draft orders are removed: pick lots again. |
 
 Files must be .xlsx and at most 5 MB. Every import is recorded in the audit trail.
 

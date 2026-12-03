@@ -68,7 +68,7 @@ def list_templates(call: Call):
 
 def _require_admin(call: Call):
     if not call.user["is_tenant_admin"]:
-        raise ApiError(403, "forbidden", "Only company administrators change order templates.")
+        raise ApiError(403, "forbidden", "Only company administrators change order templates and lot rules.")
 
 
 @endpoint(auth="tenant_user", body=TemplateIn)
@@ -279,6 +279,14 @@ def _decorate(call: Call, rows: list[dict], p: dict | None) -> list[dict]:
         batches = {O.batch_key(b["item_id"], b["ordinal"]): b for b in call.tx.q(
             "SELECT id, item_id, ordinal, batch_no FROM plan_batches WHERE plan_id = %s", p["id"])}
     for o in rows:
+        content = o.get("content")
+        if o["status"] == "draft" and not content:
+            try:
+                o["lot_issues"] = _content(call, o).get("lot_issues", 0)
+            except Exception:  # noqa: BLE001 - a broken BOM must not hide the list
+                o["lot_issues"] = None
+        else:
+            o["lot_issues"] = (content or {}).get("lot_issues", 0)
         content = o.pop("content", None)
         levels = (content or {}).get("template", {}).get("signatures") if content else o["template_signatures"]
         o["levels"] = [s["title"] for s in (levels or [])]
@@ -340,7 +348,7 @@ def create_orders(call: Call):
         _fill(call, p, site, [str(x["id"]) for x in missing])
         nums = p["batch_numbers"]
     today = O.tz_today(site)
-    created, skipped = [], []
+    created, skipped, new_orders = [], [], []
     for x in sorted(picked, key=lambda r: r["batch_no"]):
         if x["status"] != "scheduled":
             skipped.append({"batch": x["batch_no"], "kind": None, "reason": "unscheduled"})
@@ -367,6 +375,11 @@ def create_orders(call: Call):
                 " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
                 call.tenant_id, site["id"], p["id"], t["id"], kind, number, seq, x["item_id"], x["ordinal"], num)
             created.append(str(oid))
+            new_orders.append((x, t, oid, number, num))
+    # Lots are picked in planned start order, so earlier batches take the earlier-expiring lots.
+    for x, t, oid, number, num in sorted(new_orders, key=lambda r: (r[0]["start_at"] or dt.datetime.max.replace(tzinfo=dt.timezone.utc))):
+        lines = O.material_lines(call.tx, site, p, x, t["component_types"])
+        O.auto_pick(call.tx, call.tenant_id, call.user["id"], {"id": oid}, site, x, lines)
     rows = call.tx.q(ORDER_SQL + " WHERE o.plan_id = %s ORDER BY o.kind, o.number", p["id"])
     return {"created": created, "skipped": skipped, "orders": _decorate(call, rows, p)}
 
@@ -512,6 +525,10 @@ def reissue_orders(call: Call):
             " batch_number, revision) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
             call.tenant_id, o["site_id"], o["plan_id"], o["template_id"], o["kind"], number, o["seq"], o["item_id"],
             o["ordinal"], num, o["revision"] + 1)
+        # The new revision keeps the lots of the one it replaces; the planner can change them on the draft.
+        call.tx.x("INSERT INTO order_lot_picks (tenant_id, order_id, item_id, stock_lot_id, quantity, picked_by, created_by)"
+                  " SELECT tenant_id, %s, item_id, stock_lot_id, quantity, picked_by, %s FROM order_lot_picks WHERE order_id = %s",
+                  oid, call.user["id"], o["id"])
         new.append(str(oid))
     return {"created": new}
 
@@ -545,3 +562,165 @@ def _fmt_ts(call: Call, ts, site_id) -> str:
         ts = dt.datetime.fromisoformat(ts.replace("Z", "+00:00"))
     from zoneinfo import ZoneInfo
     return ts.astimezone(ZoneInfo(tz)).strftime("%d/%m/%Y %H:%M")
+
+
+# ------------------------------------------------------------------ lots on orders
+def _order_lines(call: Call, o: dict) -> tuple[dict, dict | None, list[dict], dict]:
+    t = call.tx.one("SELECT * FROM order_templates WHERE id = %s", o["template_id"])
+    site = call.tx.one("SELECT id, code, name, timezone FROM sites WHERE id = %s", o["site_id"])
+    p = call.tx.one("SELECT id, name, options FROM plans WHERE id = %s", o["plan_id"]) if o["plan_id"] else None
+    b = call.tx.one("SELECT * FROM plan_batches WHERE plan_id = %s AND item_id = %s AND ordinal = %s",
+                    o["plan_id"], o["item_id"], o["ordinal"]) if p else None
+    lines = O.material_lines(call.tx, site, p, b, t["component_types"]) if b else []
+    return site, b, lines, p
+
+
+@endpoint(auth="tenant_user")
+def order_lots(call: Call):
+    """The lots picked for each material of an order, what is wrong with them, and the lots that could be used."""
+    o = _load(call, [call.path["order_id"]])[0]
+    frozen = call.tx.val("SELECT content FROM production_orders WHERE id = %s", o["id"])
+    site, b, lines, _p = _order_lines(call, o)
+    start = O.batch_start(b, site)
+    detail = O.lot_detail(call.tx, str(o["id"]), str(site["id"]), start, lines)
+    from ..lots import lots_of, usable
+    for d in detail:
+        d["candidates"] = [{"stock_lot_id": str(l["id"]), "lot_no": l["lot_no"], "qc_number": l["qc_number"],
+                            "supplier": l["supplier"], "supplier_lot": l["supplier_lot"], "status": l["status"],
+                            "expires_on": l["expires_on"], "quantity": float(l["quantity"]),
+                            "free": float(l["quantity"] - l["held"]), "usable": usable(l, start)}
+                           for l in sorted(lots_of(call.tx, str(site["id"]), d["item_id"], str(o["id"])),
+                                           key=lambda l: (l["expires_on"] or dt.date(9999, 12, 31), l["qc_number"] or "", l["lot_no"] or ""))]
+    return {"order": {"id": str(o["id"]), "number": o["number"], "status": o["status"], "kind": o["kind"]},
+            "editable": o["status"] == "draft" and not frozen, "start": start, "lines": detail,
+            "printed": (frozen or {}).get("lines") if frozen else None}
+
+
+class LotPickIn(BaseModel):
+    stock_lot_id: str
+    quantity: float = Field(gt=0, le=1e12)
+
+
+class LotLineIn(BaseModel):
+    item_id: str
+    picks: list[LotPickIn] = Field(max_length=50)
+
+
+@endpoint(auth="tenant_user", body=LotLineIn)
+def set_order_lots(call: Call):
+    """The planner sets the lots of one material by hand (draft orders only)."""
+    o = _load(call, [call.path["order_id"]], edit=True)[0]
+    if o["status"] != "draft":
+        raise ApiError(409, "not_draft", "Lots can only be changed on draft orders.")
+    b: LotLineIn = call.body
+    site, _batch, lines, _p = _order_lines(call, o)
+    if not any(ln.get("_lots") and ln["_item_id"] == b.item_id for ln in lines):
+        raise ApiError(422, "invalid", "This material is not on the order, or it is not picked by lot.")
+    ids = [x.stock_lot_id for x in b.picks]
+    if len(set(ids)) != len(ids):
+        raise ApiError(422, "invalid", "Each lot can appear only once.")
+    if ids:
+        ok = call.tx.val("SELECT count(*) FROM stock_lots WHERE id = ANY(string_to_array(%s, ',')::uuid[]) AND item_id = %s::uuid"
+                         " AND site_id = %s", ",".join(ids), b.item_id, site["id"])
+        if ok != len(ids):
+            raise ApiError(422, "invalid", "Choose lots of this material at this site.")
+    call.tx.x("DELETE FROM order_lot_picks WHERE order_id = %s AND item_id = %s::uuid", o["id"], b.item_id)
+    if not b.picks:
+        call.tx.x("INSERT INTO order_lot_picks (tenant_id, order_id, item_id, stock_lot_id, quantity, picked_by, created_by)"
+                  " VALUES (%s, %s, %s::uuid, NULL, 0, 'user', %s)", call.tenant_id, o["id"], b.item_id, call.user["id"])
+    for x in b.picks:
+        call.tx.x("INSERT INTO order_lot_picks (tenant_id, order_id, item_id, stock_lot_id, quantity, picked_by, created_by)"
+                  " VALUES (%s, %s, %s::uuid, %s::uuid, %s, 'user', %s)", call.tenant_id, o["id"], b.item_id, x.stock_lot_id,
+                  round(x.quantity, 3), call.user["id"])
+    return order_lots.__wrapped__(call) if hasattr(order_lots, "__wrapped__") else {"ok": True}
+
+
+class PickIn(BaseModel):
+    ids: list[str] | None = Field(default=None, max_length=500)
+    reset: bool = False                       # also replace lots the planner set by hand
+
+
+@endpoint(auth="tenant_user", body=PickIn)
+def pick_lots(call: Call):
+    """Pick lots again for draft orders of a plan (all, or the ones given), in planned start order."""
+    p, site = _plan(call, call.path["plan_id"], edit=True)
+    b: PickIn = call.body
+    rows = call.tx.q("SELECT o.*, pb.start_at FROM production_orders o"
+                     "  LEFT JOIN plan_batches pb ON pb.plan_id = o.plan_id AND pb.item_id = o.item_id AND pb.ordinal = o.ordinal"
+                     " WHERE o.plan_id = %s AND o.status = 'draft' AND o.content IS NULL", p["id"])
+    if b.ids:
+        want = set(b.ids)
+        rows = [r for r in rows if str(r["id"]) in want]
+    far = dt.datetime.max.replace(tzinfo=dt.timezone.utc)
+    # Free everything being re-picked first, so the earliest batches get the earliest lots.
+    for r in rows:
+        call.tx.x("DELETE FROM order_lot_picks WHERE order_id = %s" + ("" if b.reset else " AND picked_by = 'auto'"), r["id"])
+    n = 0
+    for r in sorted(rows, key=lambda r: r["start_at"] or far):
+        site_, batch, lines, _p = _order_lines(call, r)
+        if batch:
+            O.auto_pick(call.tx, call.tenant_id, call.user["id"], r, site, batch, lines, reset=b.reset)
+            n += 1
+    out = call.tx.q(ORDER_SQL + " WHERE o.plan_id = %s ORDER BY o.kind, o.number", p["id"])
+    return {"picked": n, "orders": _decorate(call, out, p)}
+
+
+# ------------------------------------------------------------------ lot rules
+RULE_SQL = """
+SELECT r.id, r.item_type, r.item_id, i.code, i.name_en, i.name_ar, i.type, r.mix_suppliers, r.max_shipments, r.notes
+  FROM order_lot_rules r LEFT JOIN items i ON i.id = r.item_id
+"""
+
+
+@endpoint(auth="tenant_user")
+def list_lot_rules(call: Call):
+    rows = call.tx.q(RULE_SQL + " ORDER BY r.item_type NULLS LAST, i.code")
+    types = {r["item_type"]: r for r in rows if r["item_type"]}
+    from ..lots import DEFAULT_RULE, LOT_TYPES
+    return {"types": [types.get(t) or {"item_type": t, **DEFAULT_RULE, "id": None, "notes": None} for t in LOT_TYPES],
+            "items": [r for r in rows if r["item_id"]]}
+
+
+class RuleIn(BaseModel):
+    item_type: Literal["raw_material", "packaging"] | None = None
+    item_id: str | None = None
+    mix_suppliers: bool = True
+    max_shipments: int | None = Field(default=None, ge=1, le=50)
+    notes: str | None = Field(default=None, max_length=300)
+
+
+@endpoint(auth="tenant_user", body=RuleIn)
+def save_lot_rule(call: Call):
+    _require_admin(call)
+    b: RuleIn = call.body
+    if (b.item_type is None) == (b.item_id is None):
+        raise ApiError(422, "invalid", "Give a material type or an item.")
+    if b.item_id:
+        it = call.tx.one("SELECT id, type FROM items WHERE id = %s::uuid", b.item_id)
+        if not it:
+            raise ApiError(422, "invalid", "Some fields need attention.", fields={"item_id": "Choose an item."})
+        if it["type"] not in ("raw_material", "packaging"):
+            raise ApiError(422, "invalid", "Some fields need attention.",
+                           fields={"item_id": "Lots are picked for raw and packaging materials only."})
+        rid = call.tx.val(
+            "INSERT INTO order_lot_rules (tenant_id, item_id, mix_suppliers, max_shipments, notes) VALUES (%s, %s::uuid, %s, %s, %s)"
+            " ON CONFLICT (tenant_id, item_id) WHERE item_id IS NOT NULL DO UPDATE SET mix_suppliers = EXCLUDED.mix_suppliers,"
+            " max_shipments = EXCLUDED.max_shipments, notes = EXCLUDED.notes RETURNING id",
+            call.tenant_id, b.item_id, b.mix_suppliers, b.max_shipments, b.notes)
+    else:
+        rid = call.tx.val(
+            "INSERT INTO order_lot_rules (tenant_id, item_type, mix_suppliers, max_shipments, notes) VALUES (%s, %s, %s, %s, %s)"
+            " ON CONFLICT (tenant_id, item_type) WHERE item_type IS NOT NULL DO UPDATE SET mix_suppliers = EXCLUDED.mix_suppliers,"
+            " max_shipments = EXCLUDED.max_shipments, notes = EXCLUDED.notes RETURNING id",
+            call.tenant_id, b.item_type, b.mix_suppliers, b.max_shipments, b.notes)
+    return call.tx.one(RULE_SQL + " WHERE r.id = %s", rid)
+
+
+@endpoint(auth="tenant_user")
+def delete_lot_rule(call: Call):
+    _require_admin(call)
+    r = call.tx.one("SELECT id, item_id FROM order_lot_rules WHERE id = %s::uuid", call.path["rule_id"])
+    if not r:
+        raise not_found("Rule")
+    call.tx.x("DELETE FROM order_lot_rules WHERE id = %s", r["id"])
+    return {"ok": True}
