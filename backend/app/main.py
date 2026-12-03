@@ -14,7 +14,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from .config import settings
-from .routers import assistant, audit_trail, auth, boms, company, demand, excel, guide, master, orders, plans, platform, production, rules, sample
+from .routers import ai_import, assistant, audit_trail, auth, boms, company, demand, excel, guide, master, orders, plans, platform, production, rules, sample
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -70,6 +70,9 @@ API_ROUTES = [
     Route("/api/markets", master.list_markets, methods=["GET"]),
     Route("/api/markets", master.create_market, methods=["POST"]),
     Route("/api/markets/{market_id}", master.update_market, methods=["PATCH"]),
+    Route("/api/ai-import/bom/read", ai_import.bom_read, methods=["POST"]),
+    Route("/api/ai-import/bom/check", ai_import.bom_check, methods=["POST"]),
+    Route("/api/ai-import/bom/create", ai_import.bom_create, methods=["POST"]),
     Route("/api/boms", boms.list_boms, methods=["GET"]),
     Route("/api/items/{item_id}/boms", boms.create_bom, methods=["POST"]),
     Route("/api/boms/{bom_id}", boms.get_bom, methods=["GET"]),

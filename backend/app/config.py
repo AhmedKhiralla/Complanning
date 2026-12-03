@@ -40,6 +40,8 @@ class Settings:
     # A mid-priced model by default; set AI_MODEL to change it without a new release.
     # (qwen-plus is retired by Alibaba Cloud Model Studio on 1 March 2027.)
     ai_model: str = field(default_factory=lambda: os.environ.get("AI_MODEL", "qwen3.7-plus"))
+    # Model that reads scanned documents and photos (AI imports).
+    ai_vision_model: str = field(default_factory=lambda: os.environ.get("AI_VISION_MODEL", "qwen3-vl-plus"))
     ai_daily_limit: int = field(default_factory=lambda: int(os.environ.get("AI_DAILY_LIMIT", "50")))
     ai_timeout_s: int = field(default_factory=lambda: int(os.environ.get("AI_TIMEOUT_SECONDS", "60")))
 

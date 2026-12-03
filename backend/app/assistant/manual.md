@@ -326,6 +326,19 @@ The adjusted quantity of an assay-compensated material is:
 - **Structure** shows the whole tree below the item with quantities and the number of lower-level batches needed, so you can check a multi-level product at a glance.
 - **Check a lot** takes a lot's assay and LOD and shows how much of the material and of the compensating line one batch would use.
 
+### 7.5 Importing a bill of materials from a document
+
+On **Bills of materials**, **Import from document** reads a customer formula, master formula or batch record and turns it into a draft version. It needs the AI assistant switched on in Company settings, and each file read counts as one AI request towards the daily limit.
+
+- **Files:** Excel (.xlsx), CSV, Word (.docx), PDF with text, scanned PDF (first 6 pages) and photos (JPG, PNG), up to 15 MB.
+- **What the AI does:** it only reads the document — product, batch size, unit, yield and each material with its quantity, unit or percentage — and copies values as written. It never converts units or fills gaps. Anything unclear goes to **Notes from the AI reader**.
+- **What Complanning does:** it matches the product and each material to master data — by code first, then by name (grade words like BP or USP and hyphens are ignored), then by a similar name. Names with different numbers (2.5 mg / 25 mg, PH101 / PH102) are never treated as the same name. Units are matched to your units of measure, including common spellings (kgs, gm, ml, كجم). When only percentages are given, quantities are worked out from the batch size.
+- **Discrepancies** are highlighted on each line and counted at the top:
+  - **Fix** (blocks creation): product or material not found, no quantity, unknown unit, a unit that cannot be converted to the item's stock unit, the same material twice, the product as its own component.
+  - **Check**: matched by a similar name, no unit in the document (the stock unit is assumed), an inactive item, a quantity different from the active version (scaled to the same batch size), percentages not adding up to 100, materials weighing more than 3% more or less than the batch.
+  - **Note**: quantity worked out from a percentage, a material not in the active version, materials of the active version missing from the document.
+- **Confirming:** change any matched item, quantity or unit, remove lines, press **Check again**, then **Create draft bill of materials**. If the product already has a draft, it is replaced; otherwise a new version is made. Assay, overage and compensating settings are copied from the active version for the same materials. The draft's notes record the file name, and the audit trail records the import. Review the draft and activate it as usual.
+
 ## 8. Machines, routings and the working calendar
 
 These are site data: they describe where, when and how fast each step can run at the selected site.

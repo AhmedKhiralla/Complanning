@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { LuArrowLeft, LuCalculator, LuChevronDown, LuChevronRight, LuCirclePlay, LuCopyPlus, LuListTree, LuPlus, LuTrash2 } from "react-icons/lu";
+import { LuArrowLeft, LuCalculator, LuChevronDown, LuChevronRight, LuCirclePlay, LuCopyPlus, LuListTree, LuPlus, LuSparkles, LuTrash2 } from "react-icons/lu";
 import {
   Badge, Button, Confirm, Dialog, Empty, Field, LoadError, LoadingRows, Notice, PageHead, SelectField, TextField,
   errorText, fieldErrors, useLoad, useToast,
@@ -12,6 +12,7 @@ import { usePerms } from "../../lib/session";
 import { useFeature } from "../../components/rules";
 import { nameOf, type Bom, type BomLine, type BomListRow, type ExplodeNode, type ItemDetail, type ItemRow, type ItemType, type Uom } from "../../lib/types";
 import { NumInput } from "../../components/numinput";
+import { BomImport } from "./BomImport";
 
 const LEVELS: ItemType[] = ["finished", "semi_finished", "wip"];
 
@@ -21,6 +22,9 @@ export function Boms() {
   const list = useLoad(() => get<{ items: BomListRow[] }>("/api/boms"));
   const rows = list.data?.items ?? [];
   const [picking, setPicking] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const feature = useFeature();
+  const allItems = useLoad(() => (importing ? get<{ items: ItemRow[] }>("/api/items?active=true") : Promise.resolve({ items: [] as ItemRow[] })), [importing]);
   // Items without any version first, then the rest.
   const options = [...rows].filter((r) => r.active)
     .sort((a, b) => Number(a.versions.length > 0) - Number(b.versions.length > 0))
@@ -33,7 +37,12 @@ export function Boms() {
   return (
     <>
       <PageHead title={t("boms.title")} lead={t("boms.lead")}
-        actions={editCompany ? <Button variant="primary" icon={<LuPlus />} onClick={() => setPicking(true)}>{t("boms.new")}</Button> : undefined} />
+        actions={editCompany ? <>
+          {feature("ai_assistant") && <Button icon={<LuSparkles />} onClick={() => setImporting(true)}>{t("ai.bom.button")}</Button>}
+          <Button variant="primary" icon={<LuPlus />} onClick={() => setPicking(true)}>{t("boms.new")}</Button>
+        </> : undefined} />
+      {importing && allItems.data && <BomImport onClose={() => { setImporting(false); list.reload(); }}
+        items={allItems.data.items.map((i) => ({ id: i.id, code: i.code, name_en: i.name_en, name_ar: i.name_ar, type: i.type, uom: i.stock_uom }))} />}
       {picking && <PickProducedItem title={t("boms.new")} lead={t("boms.newLead")} options={options} canCreateItem={editCompany}
         onClose={() => setPicking(false)} onPick={(id) => navigate(`/master/boms/${id}`)} />}
       {list.error ? <div className="panel"><LoadError error={list.error} onRetry={list.reload} /></div> : list.data && rows.length === 0 ? (

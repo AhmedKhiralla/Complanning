@@ -91,6 +91,7 @@ class FakeAI:
         import http.server
         import threading
         self.requests: list[dict] = []
+        self.extract_reply: dict | None = None
         fake = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -100,7 +101,12 @@ class FakeAI:
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 fake.requests.append({"path": self.path, "auth": self.headers.get("Authorization"), "body": body})
-                out = json.dumps(fake.reply(body)).encode()
+                if "COMPLANNING_EXTRACT" in json.dumps(body) and fake.extract_reply is not None:
+                    reply = {"choices": [{"message": {"role": "assistant", "content": "```json\n" + json.dumps(fake.extract_reply) + "\n```"}}],
+                             "usage": {"prompt_tokens": 900, "completion_tokens": 300}}
+                else:
+                    reply = fake.reply(body)
+                out = json.dumps(reply).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(out)))

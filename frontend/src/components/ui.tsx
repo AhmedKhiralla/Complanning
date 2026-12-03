@@ -210,7 +210,7 @@ function useFocusTrap(ref: RefObject<HTMLElement | null>) {
 }
 
 export function Sheet({ title, lead, onClose, children, footer, onSubmit, wide, toolbar }: {
-  title: string; lead?: ReactNode; onClose: () => void; children: ReactNode; footer: ReactNode; onSubmit?: () => void; wide?: boolean;
+  title: string; lead?: ReactNode; onClose: () => void; children: ReactNode; footer: ReactNode; onSubmit?: () => void; wide?: boolean | "x";
   toolbar?: ReactNode;
 }) {
   const ref = useRef<HTMLFormElement>(null);
@@ -221,7 +221,7 @@ export function Sheet({ title, lead, onClose, children, footer, onSubmit, wide, 
   return (
     <Portal>
       <div className="overlay" onClick={onClose} />
-      <form ref={ref} className={`sheet ${wide ? "wide" : ""}`} role="dialog" aria-modal="true" aria-labelledby={titleId}
+      <form ref={ref} className={`sheet ${wide === "x" ? "xwide" : wide ? "wide" : ""}`} role="dialog" aria-modal="true" aria-labelledby={titleId}
         onSubmit={(e) => { e.preventDefault(); onSubmit?.(); }} noValidate>
         <div className="sheet-head">
           <div className="titles">
