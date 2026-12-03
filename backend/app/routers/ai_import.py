@@ -340,10 +340,13 @@ def bom_check(call: Call):
 def bom_create(call: Call):
     """Create (or replace) the product's draft version from the confirmed mapping. Errors block; warnings do not."""
     require_company_edit(call)
-    st = _clean(call.body)
-    r = bom_review(call, st)
+    r = bom_review(call, _clean(call.body))
     if r["errors"]:
         raise ApiError(422, "has_errors", f"{r['errors']} thing(s) still need fixing before the bill of materials can be created.")
+    return create_from_review(call, r)
+
+
+def create_from_review(call: Call, r: dict, audit: bool = True) -> dict:
     pid = r["product"]["item_id"]
     size, uom_id = Decimal(str(r["batch"]["size"])), r["batch"]["uom_id"]
     yld = _dec(r["batch"].get("yield_pct"))
@@ -379,7 +382,8 @@ def bom_create(call: Call):
                   " overage_pct, is_compensating, notes) VALUES (%s, %s, %s, %s::uuid, %s, %s::uuid, %s, %s, %s, %s)",
                   call.tenant_id, bid, n, ln["item_id"], Decimal(str(ln["quantity"])), ln["uom_id"], bool(f.get("assay_compensated")),
                   f.get("overage_pct") or Decimal(0), is_comp, (notes or "")[:300] or None)
-    call.tx.event("IMPORT", "boms", str(bid), "bill of materials from document",
-                  {"file": src.get("filename"), "model": src.get("model"), "lines": len(r["lines"]), "version": version,
-                   "warnings": r["warnings"]})
+    if audit:
+        call.tx.event("IMPORT", "boms", str(bid), "bill of materials from document",
+                      {"file": src.get("filename"), "model": src.get("model"), "lines": len(r["lines"]), "version": version,
+                       "warnings": r["warnings"]})
     return {"bom_id": str(bid), "item_id": pid, "version": version, "replaced_draft": bool(draft)}

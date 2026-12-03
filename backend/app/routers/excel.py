@@ -193,6 +193,9 @@ def _parse(kind: str, raw, uoms: dict) -> tuple[object, str | None]:
 
 
 def _read_upload(call: Call) -> bytes:
+    override = getattr(call, "upload_override", None)      # a workbook built by the AI import from another layout
+    if override is not None:
+        return override
     raw = anyio.from_thread.run(call.request.body)
     if not raw:
         raise ApiError(422, "no_file", "Choose an Excel file to import.")
@@ -203,24 +206,25 @@ def _read_upload(call: Call) -> bytes:
 
 @endpoint(auth="tenant_user")
 def import_file(call: Call):
-    entity = call.query.get("entity", "items")
+    return run_import(call, call.query.get("entity", "items"), call.query.get("site_id"), call.query.get("commit") == "1")
+
+
+def run_import(call: Call, entity: str, site_id: str | None, commit: bool) -> dict:
     if entity in ("demand", "stock"):
         from .demand import import_demand, import_stock
-        if not call.query.get("site_id"):
+        if not site_id:
             raise ApiError(422, "invalid", "Choose the site to import into.")
         fn = import_demand if entity == "demand" else import_stock
-        return fn(call, call.query["site_id"], call.query.get("commit") == "1")
+        return fn(call, site_id, commit)
     cols = ENTITIES.get(entity)
     if not cols:
         raise ApiError(422, "invalid", "Unknown import type.")
-    site_id = call.query.get("site_id")
     if entity == "items":
         require_company_edit(call)
     else:
         if not site_id:
             raise ApiError(422, "invalid", "Choose the site to import machines into.")
         require_site(call, site_id, edit=True)
-    commit = call.query.get("commit") == "1"
     from openpyxl import load_workbook
     try:
         wb = load_workbook(io.BytesIO(_read_upload(call)), read_only=True, data_only=True)

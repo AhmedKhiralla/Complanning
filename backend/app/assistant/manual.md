@@ -339,6 +339,17 @@ On **Bills of materials**, **Import from document** reads a customer formula, ma
   - **Note**: quantity worked out from a percentage, a material not in the active version, materials of the active version missing from the document.
 - **Confirming:** change any matched item, quantity or unit, remove lines, press **Check again**, then **Create draft bill of materials**. If the product already has a draft, it is replaced; otherwise a new version is made. Assay, overage and compensating settings are copied from the active version for the same materials. The draft's notes record the file name, and the audit trail records the import. Review the draft and activate it as usual.
 
+
+### 7.6 Bulk upload with AI (any layout)
+
+Your own files can be uploaded as they are — an ERP export, a warehouse report, a forecast with months across the columns — without copying them into the Complanning template. It needs the AI assistant switched on; each file read counts as one AI request.
+
+- **Where:** the **Excel** menu on Items and materials, Machines, Sales plan and Stock (**Upload any layout with AI**), and **Bulk upload** on Bills of materials (one row per component; a blank product cell continues the product above).
+- **Files:** Excel and CSV in any layout. Word, PDF and photos of a list are also accepted; then the AI reads the rows itself (up to 300).
+- **What the AI does:** it looks at the first rows only and proposes which sheet and title row hold the data, which of your columns is which Complanning column, translations of your terms to Complanning's (“Raw Mat.” → Raw material, “Under test” → Quarantine), a value for all rows when the sheet clearly says so, and how dates are written. For sales plans it recognises months across columns.
+- **What Complanning does:** it applies the mapping to every row itself: standard terms and units (Kgs → KG), numbers written with text (“30 days”), dates in day/month/year or month/year (an expiry month means its last day), items by name when there is no code (same name, or a similar name flagged for checking), and quantities in another unit converted to the stock unit. Then it runs the normal import checks without saving.
+- **Review:** the column mapping (change any column, the title row or the sheet, or give one value for all rows); **Values translated or matched** — red rows were not found and amber rows were matched by a similar name: type the right code to override; the rows with problems, using your file's own row numbers; and the first rows as they will be imported. Press **Check again** after changes.
+- **Import** is possible only when no row has a problem, and works exactly like the Excel import: items and machines are created or updated by code, sales plan months are updated, stock replaces the site's stock, and bills of materials become drafts (an existing draft is replaced).
 ## 8. Machines, routings and the working calendar
 
 These are site data: they describe where, when and how fast each step can run at the selected site.

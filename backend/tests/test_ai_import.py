@@ -141,3 +141,129 @@ def test_name_similarity_rules():
     assert s("Paracetamol 2.5 mg", "Paracetamol 25 mg") < 0.97          # a different strength is never a name match
     assert s("Microcrystalline cellulose PH101", "Microcrystalline cellulose PH102") < 0.97
     assert s("Croscarmellose sodium", "Sodium starch glycolate") < 0.8
+
+
+# ------------------------------------------------------------------ bulk upload of master data
+def _book(rows, title="Sheet1", extra=None) -> bytes:
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.title = title
+    for r in rows:
+        ws.append(r)
+    if extra:
+        ws2 = wb.create_sheet(extra[0])
+        for r in extra[1]:
+            ws2.append(r)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def _site(a):
+    return a.get("/api/sites")[1]["items"][0]["id"]
+
+
+def test_bulk_items_any_layout(co, fake_ai):
+    a = co["admin"]
+    data = _book([["Material master export 2026"], [],
+                  ["Mat. No", "Description", "Cat.", "UoM", "Lead time", "Status"],
+                  ["RM-NEW-01", "Talc purified", "Raw Mat.", "Kgs", "30 days", "Active"],
+                  ["PM-NEW-02", "Carton 20 tabs", "Packing", "pcs", 14, "Active"],
+                  ["RM-NEW-03", "Silica colloidal", "Raw Mat.", "furlongs", 20, "Inactive"]], title="Export")
+    fake_ai.extract_reply = {"sheet": "Export", "header_row": 3,
+                             "columns": {"Code": "A", "Name (English)": "B", "Type": "C", "Stock unit": "D", "Lead time (days)": "E", "Active (yes/no)": "F"},
+                             "values": {"Type": {"Raw Mat.": "Raw material"}}, "constants": {}, "notes": []}
+    status, r = _send(a, "/api/ai-import/table/read?entity=items&filename=export.xlsx", data)
+    assert status == 200, r
+    sent = fake_ai.requests[-1]["body"]["messages"][1]["content"]
+    assert "row 3: A=Mat. No" in sent
+    s = r["summary"]
+    assert s["rows"] == 3 and s["error_count"] == 1
+    assert s["errors"][0]["row"] == 6 and "furlongs" in " ".join(s["errors"][0]["problems"]).lower()   # the user's own row number
+    hows = {(c["column"], c["from"], c["how"]) for c in r["changes"]}
+    assert ("Type", "Raw Mat.", "ai") in hows and ("Type", "Packing", "rule") in hows and ("Stock unit", "Kgs", "unit") in hows
+    assert ("Lead time (days)", "30 days", "number") in hows
+    # The user drops the bad row's unit by mapping it to KG as a constant? No: fixes the mapping by adding a value translation.
+    m = r["mapping"]
+    m["values"]["Stock unit"] = {"furlongs": "KG"}
+    state = {"entity": "items", "sheets": r["sheets"], "mapping": m}
+    status, r2, _ = a.post("/api/ai-import/table/check", state)
+    assert status == 200 and r2["summary"]["error_count"] == 0 and r2["summary"]["create"] == 3
+    status, done, _ = a.post("/api/ai-import/table/commit", state)
+    assert status == 200 and done["committed"]
+    items = {i["code"]: i for i in a.get("/api/items")[1]["items"]}
+    assert items["PM-NEW-02"]["type"] == "packaging" and items["RM-NEW-03"]["active"] is False
+
+
+def test_bulk_stock_by_name_and_unit(co, fake_ai):
+    a = co["admin"]
+    sid = _site(a)
+    data = _book([["Material", "Batch", "QC status", "Qty", "UOM", "Expiry"],
+                  ["Paracetamol BP", "P-1", "Approved", 1500, "g", "09/2028"],
+                  ["Maize starch", "M-1", "Quarantine", 20, "kg", "31/12/2027"],
+                  ["Unobtainium", "U-1", "Released", 1, "kg", None]])
+    fake_ai.extract_reply = {"sheet": "Sheet1", "header_row": 1,
+                             "columns": {"Item name": "A", "Lot number": "B", "Status": "C", "Quantity": "D", "Unit": "E", "Expires on": "F"},
+                             "values": {}, "constants": {}, "date_order": "DMY", "notes": []}
+    status, r = _send(a, f"/api/ai-import/table/read?entity=stock&site_id={sid}&filename=stock.xlsx", data)
+    assert status == 200, r
+    pv = {p["row"]: p["values"] for p in r["preview"]}
+    heads = [t["header"] for t in r["targets"]]
+    row2 = dict(zip(heads, pv[2]))
+    assert row2["Item code"] == "RM-PCM" and row2["Quantity"] == 1.5 and row2["Status"] == "Released" and row2["Expires on"] == "2028-09-30"
+    assert dict(zip(heads, pv[3]))["Expires on"] == "2027-12-31"
+    assert r["summary"]["error_count"] == 1 and r["summary"]["errors"][0]["row"] == 4
+    # The user says which item “Unobtainium” is.
+    m = r["mapping"]
+    m["values"]["Item code"] = {"Unobtainium": "RM-MAIZE"}
+    status, r2, _ = a.post("/api/ai-import/table/check", {"entity": "stock", "site_id": sid, "sheets": r["sheets"], "mapping": m})
+    assert status == 200 and r2["summary"]["error_count"] == 0, r2["summary"]
+
+
+def test_bulk_demand_months_across(co, fake_ai):
+    a = co["admin"]
+    sid = _site(a)
+    items = a.get("/api/items")[1]["items"]
+    fg = next(i for i in items if i["type"] == "finished")
+    mk = a.get(f"/api/items/{fg['id']}")[1]
+    mid = mk["markets"][0]["market_id"]
+    market = next(m["code"] for m in a.get("/api/markets")[1]["items"] if m["id"] == mid)
+    data = _book([["Product", "Market", "Jan-27", "Feb-27"], [fg["name_en"], market, 1000, "2,500"]])
+    fake_ai.extract_reply = {"sheet": "Sheet1", "header_row": 1, "columns": {"Product name": "A", "Market": "B"},
+                             "months_across": {"C": "2027-01", "D": "2027-02"}, "values": {}, "constants": {}, "notes": []}
+    status, r = _send(a, f"/api/ai-import/table/read?entity=demand&site_id={sid}&filename=forecast.xlsx", data)
+    assert status == 200, r
+    assert len(r["preview"]) == 2 and r["summary"]["rows"] == 2, r["summary"]
+    q = [p["values"][[t["header"] for t in r["targets"]].index("Quantity")] for p in r["preview"]]
+    assert q == [1000, 2500]
+
+
+def test_bulk_boms_flat_export(co, fake_ai):
+    a = co["admin"]
+    data = _book([["Parent", "Batch", "BUoM", "Component", "Comp. description", "Qty", "UoM"],
+                  ["WIP-PCM-BLEND", 300, "KG", "RM-PCM", "Paracetamol", 250, "KG"],
+                  [None, None, None, "RM-MAIZE", "Maize starch", 25, "KG"],
+                  [None, None, None, None, "Magnesium stearate", 3000, "g"]])
+    fake_ai.extract_reply = {"sheet": "Sheet1", "header_row": 1,
+                             "columns": {"Product code": "A", "Batch size": "B", "Batch unit": "C", "Component code": "D",
+                                         "Component name": "E", "Quantity": "F", "Unit": "G"}, "values": {}, "constants": {}, "notes": []}
+    status, r = _send(a, "/api/ai-import/table/read?entity=boms&filename=bom-export.xlsx", data)
+    assert status == 200, r
+    s = r["summary"]
+    assert s["products"] == 1 and s["rows"] == 3 and s["error_count"] == 0, s
+    status, done, _ = a.post("/api/ai-import/table/commit", {"entity": "boms", "sheets": r["sheets"], "mapping": r["mapping"]})
+    assert status == 200 and done["committed"]
+
+
+def test_bulk_from_pdf_rows(co, fake_ai):
+    a = co["admin"]
+    from pypdf import PdfWriter
+    fake_ai.extract_reply = {"rows": [{"Code": "TP-77", "Name (English)": "Tablet press 77", "Type": "Machine"}], "notes": []}
+    w = PdfWriter()
+    w.add_blank_page(200, 200)
+    buf = io.BytesIO()
+    w.write(buf)
+    status, r = _send(a, f"/api/ai-import/table/read?entity=machines&site_id={_site(a)}&filename=list.pdf", buf.getvalue())
+    assert status == 200, r
+    assert r["summary"]["create"] == 1 and r["summary"]["error_count"] == 0 and not r["source"]["table"]

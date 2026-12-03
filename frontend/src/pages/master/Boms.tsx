@@ -13,6 +13,7 @@ import { useFeature } from "../../components/rules";
 import { nameOf, type Bom, type BomLine, type BomListRow, type ExplodeNode, type ItemDetail, type ItemRow, type ItemType, type Uom } from "../../lib/types";
 import { NumInput } from "../../components/numinput";
 import { BomImport } from "./BomImport";
+import { AiUpload } from "../../components/AiUpload";
 
 const LEVELS: ItemType[] = ["finished", "semi_finished", "wip"];
 
@@ -23,6 +24,7 @@ export function Boms() {
   const rows = list.data?.items ?? [];
   const [picking, setPicking] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [bulk, setBulk] = useState(false);
   const feature = useFeature();
   const allItems = useLoad(() => (importing ? get<{ items: ItemRow[] }>("/api/items?active=true") : Promise.resolve({ items: [] as ItemRow[] })), [importing]);
   // Items without any version first, then the rest.
@@ -38,9 +40,11 @@ export function Boms() {
     <>
       <PageHead title={t("boms.title")} lead={t("boms.lead")}
         actions={editCompany ? <>
+          {feature("ai_assistant") && <Button icon={<LuSparkles />} onClick={() => setBulk(true)}>{t("aiu.bomsButton")}</Button>}
           {feature("ai_assistant") && <Button icon={<LuSparkles />} onClick={() => setImporting(true)}>{t("ai.bom.button")}</Button>}
           <Button variant="primary" icon={<LuPlus />} onClick={() => setPicking(true)}>{t("boms.new")}</Button>
         </> : undefined} />
+      {bulk && <AiUpload entity="boms" onClose={() => setBulk(false)} onDone={list.reload} />}
       {importing && allItems.data && <BomImport onClose={() => { setImporting(false); list.reload(); }}
         items={allItems.data.items.map((i) => ({ id: i.id, code: i.code, name_en: i.name_en, name_ar: i.name_ar, type: i.type, uom: i.stock_uom }))} />}
       {picking && <PickProducedItem title={t("boms.new")} lead={t("boms.newLead")} options={options} canCreateItem={editCompany}

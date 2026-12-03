@@ -7,6 +7,8 @@ import { useI18n } from "../lib/i18n";
 import type { ItemType, Market, Uom } from "../lib/types";
 import { Badge, Button, Confirm, Dialog, Field, Menu, Notice, errorText, useLoad, useToast } from "./ui";
 import { NumInput } from "./numinput";
+import { AiUpload } from "./AiUpload";
+import { useFeature } from "./rules";
 
 export function TypeBadge({ type }: { type: ItemType }) {
   const { tx } = useI18n();
@@ -120,10 +122,14 @@ function ImportDialog({ entity, siteId, onClose, onDone }: { entity: ExcelEntity
 export function ExcelMenu({ entity, siteId, canEdit, onImported }: { entity: ExcelEntity; siteId?: string; canEdit: boolean; onImported: () => void }) {
   const { t } = useI18n();
   const [importing, setImporting] = useState(false);
+  const [ai, setAi] = useState(false);
+  const feature = useFeature();
   return (
     <>
       <Menu trigger={(p) => <Button icon={<LuFileSpreadsheet />} {...p}>Excel<LuChevronDown /></Button>}>
         {(close) => <>
+          {canEdit && feature("ai_assistant") && <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); setAi(true); }}>
+            <LuSparkles />{t("aiu.menu")}</button>}
           {canEdit && <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); setImporting(true); }}>
             <LuUpload />{t(({ items: "io.importItems", machines: "io.importMachines", demand: "io.importDemand", stock: "io.importStock" } as const)[entity])}</button>}
           <a className="menu-item" role="menuitem" href={`/api/master/template?entity=${entity}`} onClick={close}><LuDownload />{t("io.template")}</a>
@@ -133,6 +139,7 @@ export function ExcelMenu({ entity, siteId, canEdit, onImported }: { entity: Exc
         </>}
       </Menu>
       {importing && <ImportDialog entity={entity} siteId={siteId} onClose={() => setImporting(false)} onDone={onImported} />}
+      {ai && <AiUpload entity={entity} siteId={siteId} onClose={() => setAi(false)} onDone={onImported} />}
     </>
   );
 }

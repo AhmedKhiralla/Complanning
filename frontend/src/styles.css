@@ -1376,3 +1376,15 @@ body:has(.ai-fab) .content { padding-bottom: 96px; }
 .ai-removed { padding: 10px 12px; border-radius: 8px; border: 1px dashed var(--line); font-size: 13px; }
 ul.plain { margin: 4px 0 0; padding-inline-start: 18px; }
 .sheet.xwide { width: min(1040px, 100vw); }
+.aiu-where { display: flex; gap: 12px; flex-wrap: wrap; }
+.aiu-where .ai-field { width: 220px; }
+.aiu-where .ai-field.narrow { width: 120px; }
+.aiu-h { font-size: 15px; margin: 6px 0 0; }
+.aiu-map td { vertical-align: top; }
+.aiu-map td:first-child { width: 34%; }
+.aiu-map .req { color: var(--danger); }
+.aiu-changes .input { min-width: 160px; }
+.aiu-preview { max-height: 340px; overflow: auto; }
+.aiu-preview td, .aiu-preview th { white-space: nowrap; font-size: 12px; }
+.ai-how.none { color: var(--danger); font-weight: 600; }
+.ai-how.ai, .ai-how.rule, .ai-how.unit, .ai-how.date, .ai-how.number, .ai-how.name { color: var(--text-2); }
