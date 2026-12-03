@@ -38,7 +38,8 @@ class Settings:
     ai_base_url: str = field(default_factory=lambda: os.environ.get(
         "AI_BASE_URL", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1").rstrip("/"))
     # A mid-priced model by default; set AI_MODEL to change it without a new release.
-    ai_model: str = field(default_factory=lambda: os.environ.get("AI_MODEL", "qwen-plus"))
+    # (qwen-plus is retired by Alibaba Cloud Model Studio on 1 March 2027.)
+    ai_model: str = field(default_factory=lambda: os.environ.get("AI_MODEL", "qwen3.7-plus"))
     ai_daily_limit: int = field(default_factory=lambda: int(os.environ.get("AI_DAILY_LIMIT", "50")))
     ai_timeout_s: int = field(default_factory=lambda: int(os.environ.get("AI_TIMEOUT_SECONDS", "60")))
 

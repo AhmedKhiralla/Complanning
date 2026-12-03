@@ -151,7 +151,7 @@ def fake_ai():
 def server(db_url, fake_ai):
     port = _free_port()
     env = dict(os.environ, DATABASE_URL=db_url, COOKIE_SECURE="false",
-               AI_API_KEY="test-key", AI_BASE_URL=fake_ai.url, AI_MODEL="qwen-plus", AI_DAILY_LIMIT="12",
+               AI_API_KEY="test-key", AI_BASE_URL=fake_ai.url, AI_MODEL="qwen3.7-plus", AI_DAILY_LIMIT="12",
                PLATFORM_ADMIN_EMAIL=PLATFORM_EMAIL, PLATFORM_ADMIN_PASSWORD=PLATFORM_PASSWORD,
                FRONTEND_DIST=str(BACKEND / "tests" / "no-frontend"), LOG_LEVEL="WARNING")
     proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(port),

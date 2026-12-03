@@ -29,7 +29,7 @@ def ask(client, text, **ctx):
 
 def test_status_and_me(co):
     status, s, _ = co["admin"].get("/api/assistant/status")
-    assert status == 200 and s["available"] and s["model"] == "qwen-plus" and s["daily_limit"] == 12
+    assert status == 200 and s["available"] and s["model"] == "qwen3.7-plus" and s["daily_limit"] == 12
     _, me, _ = co["admin"].get("/api/auth/me")
     assert me["tenant"]["assistant"] is True
 
@@ -43,7 +43,7 @@ def test_answers_from_plan_data(co, fake_ai):
     assert any(u["kind"] == "plan" for u in r["used"]) and r["remaining"] == 11
     first = fake_ai.requests[0]
     assert first["path"] == "/v1/chat/completions" and first["auth"] == "Bearer test-key"
-    assert first["body"]["model"] == "qwen-plus" and {t["function"]["name"] for t in first["body"]["tools"]} >= {"explain_delivery", "search_help"}
+    assert first["body"]["model"] == "qwen3.7-plus" and {t["function"]["name"] for t in first["body"]["tools"]} >= {"explain_delivery", "search_help"}
     system = first["body"]["messages"][0]["content"]
     assert "Assist Pharma" in system and "Africa/Cairo" in system and "Never invent numbers" in system
 
@@ -76,7 +76,7 @@ def test_other_company_cannot_see_plan(co, platform):
 def test_switch_off_limit_and_admin_tools(co, platform):
     a = co["admin"]
     status, t, _ = a.post("/api/assistant/test")
-    assert status == 200 and t["reply"] == "OK" and t["model"] == "qwen-plus"
+    assert status == 200 and t["reply"] == "OK" and t["model"] == "qwen3.7-plus"
     _, u, _ = a.get("/api/assistant/usage")
     assert u["days"] and u["days"][0]["questions"] >= 5
     assert a.put("/api/settings/features", {"features": {"ai_assistant": False}})[0] == 200

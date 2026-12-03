@@ -33,6 +33,10 @@ def chat(messages: list[dict], tools: list[dict] | None = None, max_tokens: int 
         if e.code in (401, 403):
             raise ApiError(502, "ai_auth", "The AI service refused the key. Check AI_API_KEY, and that AI_BASE_URL is the "
                                            "address of the region or workspace where the key was created." + (f" ({detail})" if detail else ""))
+        low = detail.lower()
+        if "model" in low and any(w in low for w in ("decommission", "deprecat", "retired", "no longer", "discontinued")):
+            raise ApiError(502, "ai_model", f"The AI service has retired the model {settings.ai_model}. Set AI_MODEL to a "
+                                            f"current model (for example qwen3.7-plus) and redeploy. ({detail[:200]})")
         if e.code == 404:
             raise ApiError(502, "ai_model", f"The AI service does not know the model or address. Check AI_MODEL "
                                             f"({settings.ai_model}) and AI_BASE_URL ({settings.ai_base_url}). An administrator can "
