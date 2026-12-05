@@ -113,7 +113,7 @@ def test_percentages_and_scans(co, fake_ai):
     status, r = _send(a, "/api/ai-import/bom/read?filename=photo.png", buf.getvalue())
     assert status == 200, r
     body = fake_ai.requests[-1]["body"]
-    assert body["model"] == "qwen3-vl-plus"
+    assert body["model"] == "qwen3.8-flash"
     assert any(p.get("type") == "image_url" for p in body["messages"][0]["content"])
     q = {ln["item"]["code"]: ln["quantity"] for ln in r["lines"]}
     assert q == {"RM-PCM": 160.0, "RM-MAIZE": 30.0}
