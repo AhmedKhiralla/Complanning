@@ -100,6 +100,7 @@ You need the PostgreSQL database already created in your Railway project.
    | `AI_API_KEY` | your Qwen (Alibaba Cloud Model Studio) API key — never put it in the code |
    | `AI_BASE_URL` | the OpenAI-compatible address of the key's region or workspace, ending in `/compatible-mode/v1`. Default: `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` (Singapore). A workspace key uses `https://<WorkspaceId>.<region>.maas.aliyuncs.com/compatible-mode/v1`, as shown in the Model Studio console |
    | `AI_MODEL` | `qwen3.7-plus` (default, mid-priced). `qwen3.8-flash` costs less; `qwen4-max` is the most capable and the most expensive. Alibaba Cloud retires `qwen-plus`, `qwen-flash` and `qwen-max` on 1 March 2027 |
+   | `AI_VISION_MODEL` | model that reads scanned documents and photos in AI imports. Default `qwen3.8-flash`. Alibaba Cloud retires `qwen3-vl-plus` on 1 March 2027 |
    | `AI_DAILY_LIMIT` | questions per user per day, default `50` |
 
    Then open **Company settings → Features → Assistant → Test connection**. Any OpenAI-compatible service works
