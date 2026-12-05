@@ -12,6 +12,7 @@ from decimal import Decimal, InvalidOperation
 import anyio.from_thread
 from starlette.responses import Response
 
+from .. import codes
 from ..api import ApiError, Call, endpoint
 from ..perms import require_company_edit, require_site
 
@@ -26,7 +27,7 @@ RES_TYPES = {"machine": "Machine", "qc_lab": "QC laboratory", "room": "Room", "o
 
 # (header, field, kind, required)
 ITEM_COLUMNS = [
-    ("Code", "code", "code", True), ("Type", "type", "item_type", True),
+    ("Code", "code", "code", True), ("Customer code", "customer_code", "ccode", False), ("Type", "type", "item_type", True),
     ("Name (English)", "name_en", "text", True), ("Name (Arabic)", "name_ar", "text", False),
     ("Stock unit", "stock_uom_id", "uom", True), ("Dispensing unit", "dispensing_uom_id", "uom", False),
     ("Density (kg/L)", "density_kg_per_l", "pos", False), ("Grade", "grade", "text", False),
@@ -40,7 +41,7 @@ ITEM_COLUMNS = [
     ("Assay basis (as is/dried)", "assay_basis", "assay_basis", False),
 ]
 MACHINE_COLUMNS = [
-    ("Code", "code", "code", True), ("Name (English)", "name_en", "text", True), ("Name (Arabic)", "name_ar", "text", False),
+    ("Code", "code", "code", True), ("Customer code", "customer_code", "ccode", False), ("Name (English)", "name_en", "text", True), ("Name (Arabic)", "name_ar", "text", False),
     ("Type", "type", "res_type", False), ("Area", "area", "text", False), ("Location", "location", "text", False),
     ("Efficiency (%)", "efficiency_pct", "pct", False), ("Notes", "notes", "text", False),
     ("Active (yes/no)", "active", "bool", False),
@@ -92,23 +93,29 @@ def template(call: Call):
     cols = ENTITIES.get(entity)
     if not cols:
         raise ApiError(422, "invalid", "Unknown template.")
+    internal = codes.settings(call.tx)["enabled"]
     wb = _wb()
     ws = wb.active
     ws.title = entity.capitalize()
-    ws.append([h + (" *" if req else "") for h, _f, _k, req in cols])
+    ws.append([h + (" *" if req and not (internal and f == "code") else "") for h, f, _k, req in cols])
     _style_header(ws)
     if entity == "items":
-        ws.append(["RM-EXAMPLE", "Raw material", "Example excipient", "سواغ مثال", "KG", "", "", "Ph. Eur.", "", "", "", 45,
+        ws.append(["" if internal else "RM-EXAMPLE", "SAP 100234", "Raw material", "Example excipient", "سواغ مثال", "KG", "", "", "Ph. Eur.", "", "", "", 45,
                    100, 50, 5, "", "", "", "", "no", "", "yes"])
     else:
-        ws.append(["TP-03", "Rotary tablet press 3", "ماكينة كبس 3", "Machine", "Compression", "Hall B", 85, "", "yes"])
+        ws.append(["" if internal else "TP-03", "EQ-PR-003", "Rotary tablet press 3", "ماكينة كبس 3", "Machine", "Compression", "Hall B", 85, "", "yes"])
     _autosize(ws)
     guide = wb.create_sheet("How to fill")
     guide.append(["Column", "What to enter"])
     _style_header(guide)
-    for h, _f, kind, req in cols:
+    for h, f, kind, req in cols:
+        if internal and f == "code":
+            req = False
         hint = {
-            "code": "Unique code. Existing codes are updated; new codes are created.",
+            "code": ("Complanning's internal code. Leave it blank for new records: the next code of the type is given. "
+                     "Fill it to update an existing record.") if internal else "Unique code. Existing codes are updated; new codes are created.",
+            "ccode": ("Your own code (ERP, SAP, warehouse). When Code is blank, an existing record with this customer code is "
+                      "updated; otherwise a new one is created.") if internal else "Your own code (ERP, SAP, warehouse), kept beside the code. Optional.",
             "item_type": "One of: " + ", ".join(TYPE_NAMES.values()),
             "res_type": "One of: " + ", ".join(RES_TYPES.values()) + " (default Machine)",
             "uom": "A unit code from Master data → Units, for example KG, L, EA, TAB, BLS, CTN",
@@ -146,6 +153,8 @@ def _parse(kind: str, raw, uoms: dict) -> tuple[object, str | None]:
             return s, None
         if kind == "text":
             return str(raw).strip()[:500], None
+        if kind == "ccode":
+            return codes.clean_customer(raw), None
         if kind == "item_type":
             s = str(raw).strip().lower()
             for k, name in TYPE_NAMES.items():
@@ -235,26 +244,32 @@ def run_import(call: Call, entity: str, site_id: str | None, commit: bool) -> di
     if not rows:
         raise ApiError(422, "empty", "The first sheet is empty.")
     headers = [str(h or "").replace("*", "").strip().lower() for h in rows[0]]
+    cs = codes.settings(call.tx)
+    internal = cs["enabled"]
     index = {}
     for h, field, kind, req in cols:
         if h.lower() in headers:
             index[field] = headers.index(h.lower())
-        elif req:
+        elif req and not (internal and field == "code"):
             raise ApiError(422, "missing_column", f"The column “{h}” is missing. Start from the template.")
     uoms = {r["code"].upper(): str(r["id"]) for r in call.tx.q("SELECT id, code FROM uoms WHERE active")}
     if entity == "items":
+        table, where, params = "items", "", ()
         existing = {r["code"].upper(): r for r in call.tx.q("SELECT id, code, type, stock_uom_id FROM items")}
     else:
-        existing = {r["code"].upper(): r for r in call.tx.q("SELECT id, code FROM resources WHERE site_id = %s::uuid", site_id)}
+        table, where, params = "resources", "site_id = %s::uuid", (site_id,)
+        existing = {r["code"].upper(): r for r in call.tx.q("SELECT id, code, type FROM resources WHERE site_id = %s::uuid", site_id)}
+    by_id = {str(r["id"]): r for r in existing.values()}
+    cust_single, cust_dup = codes.customer_map(call.tx, table, where, *params)
 
-    parsed, errors, seen = [], [], set()
+    parsed, errors, seen, seen_cust = [], [], set(), set()
     for n, row in enumerate(rows[1:], start=2):
         if row is None or all(_cell(v) is None for v in row):
             continue
         rec, problems = {}, []
         for h, field, kind, req in cols:
             raw = _cell(row[index[field]]) if field in index and index[field] < len(row) else None
-            if raw is None and req:
+            if raw is None and req and not (internal and field == "code"):
                 problems.append(f"{h} is required.")
                 continue
             val, err = _parse(kind, raw, uoms)
@@ -262,33 +277,54 @@ def run_import(call: Call, entity: str, site_id: str | None, commit: bool) -> di
                 problems.append(f"{h}: {err}")
             elif field in index and raw is not None:
                 rec[field] = val
-        code = rec.get("code")
+        code, cust = rec.get("code"), rec.get("customer_code")
+        ex = None
         if code:
             if code in seen:
                 problems.append(f"Code {code} appears more than once in the file.")
             seen.add(code)
             ex = existing.get(code)
-            if ex and entity == "items":
-                if rec.get("type") and rec["type"] != ex["type"]:
-                    problems.append("The type of an existing item cannot change.")
-                if rec.get("stock_uom_id") and str(rec["stock_uom_id"]) != str(ex["stock_uom_id"]):
-                    problems.append("The stock unit of an existing item cannot change by import.")
+            if internal and not ex:
+                problems.append(f"There is no record with the internal code {code}. Leave Code blank to create a new one "
+                                "(your own code goes in Customer code).")
+        elif internal and cust:
+            key = cust.upper()
+            if key in seen_cust:
+                problems.append(f"Customer code {cust} appears more than once in the file. Give the internal code to say which record each row is.")
+            seen_cust.add(key)
+            if key in cust_dup:
+                problems.append(f"Customer code {cust} is used by {', '.join(cust_dup[key])}. Give the internal code to say which one.")
+            elif key in cust_single:
+                ex = by_id.get(str(cust_single[key]["id"]))
+                if ex is None and entity == "machines":
+                    problems.append(f"Customer code {cust} belongs to a machine at another site.")
+        if ex is not None and entity == "items":
+            if rec.get("type") and rec["type"] != ex["type"]:
+                problems.append("The type of an existing item cannot change.")
+            if rec.get("stock_uom_id") and str(rec["stock_uom_id"]) != str(ex["stock_uom_id"]):
+                problems.append("The stock unit of an existing item cannot change by import.")
+        if ex is None and entity == "items" and not problems:
+            for h, field, kind, req in cols:
+                if req and field != "code" and field not in rec:
+                    problems.append(f"{h} is required for a new item.")
         if problems:
-            errors.append({"row": n, "code": code, "problems": problems})
+            errors.append({"row": n, "code": code or cust, "problems": problems})
         else:
+            rec["_existing"] = ex
             parsed.append(rec)
 
     summary = {
         "rows": len(parsed) + len(errors),
-        "create": sum(1 for r in parsed if r["code"] not in existing),
-        "update": sum(1 for r in parsed if r["code"] in existing),
+        "create": sum(1 for r in parsed if r["_existing"] is None),
+        "update": sum(1 for r in parsed if r["_existing"] is not None),
         "errors": errors[:200], "error_count": len(errors), "committed": False,
     }
     if not commit or errors:
         return summary
 
+    taken: set[str] = set()
     for rec in parsed:
-        ex = existing.get(rec["code"])
+        ex = rec.pop("_existing")
         if entity == "items":
             if ex:
                 fields = [f for f in rec if f not in ("code", "type", "stock_uom_id")]
@@ -296,6 +332,8 @@ def run_import(call: Call, entity: str, site_id: str | None, commit: bool) -> di
                     call.tx.x(f"UPDATE items SET {', '.join(f + ' = %s' for f in fields)} WHERE id = %s",
                               *[rec[f] for f in fields], ex["id"])
             else:
+                if internal:
+                    rec["code"] = codes.next_code(call.tx, "items", rec["type"], cs, taken)
                 fields = list(rec)
                 call.tx.x(f"INSERT INTO items (tenant_id, {', '.join(fields)}) VALUES (%s, {', '.join(['%s'] * len(fields))})",
                           call.tenant_id, *[rec[f] for f in fields])
@@ -306,6 +344,8 @@ def run_import(call: Call, entity: str, site_id: str | None, commit: bool) -> di
                     call.tx.x(f"UPDATE resources SET {', '.join(f + ' = %s' for f in fields)} WHERE id = %s",
                               *[rec[f] for f in fields], ex["id"])
             else:
+                if internal:
+                    rec["code"] = codes.next_code(call.tx, "resources", rec.get("type") or "machine", cs, taken)
                 fields = list(rec)
                 call.tx.x(f"INSERT INTO resources (tenant_id, site_id, {', '.join(fields)}) VALUES (%s, %s::uuid, {', '.join(['%s'] * len(fields))})",
                           call.tenant_id, site_id, *[rec[f] for f in fields])
@@ -386,7 +426,7 @@ def export_master(call: Call):
         ws = wb.create_sheet("Machines")
         ws.append([h for h, *_ in MACHINE_COLUMNS])
         for r in call.tx.q("SELECT * FROM resources WHERE site_id = %s ORDER BY code", site["id"]):
-            ws.append([r["code"], r["name_en"], r["name_ar"], RES_TYPES[r["type"]], r["area"], r["location"],
+            ws.append([r["code"], r["customer_code"], r["name_en"], r["name_ar"], RES_TYPES[r["type"]], r["area"], r["location"],
                        float(r["efficiency_pct"]), r["notes"], "yes" if r["active"] else "no"])
         _style_header(ws); _autosize(ws)
 

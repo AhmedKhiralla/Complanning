@@ -71,6 +71,14 @@ class ItemIndex:
     def __init__(self, items: list[dict]):
         self.items = items
         self.by_code = {code_key(i["code"]): i for i in items}
+        # The customer's own codes find items too, when exactly one item has the code and it is not someone's internal code.
+        cust: dict[str, list[dict]] = {}
+        for i in items:
+            if i.get("customer_code"):
+                cust.setdefault(code_key(i["customer_code"]), []).append(i)
+        for k, v in cust.items():
+            if len(v) == 1 and k not in self.by_code:
+                self.by_code[k] = v[0]
 
     def match(self, name: str | None, code: str | None, types: tuple[str, ...] | None = None) -> dict:
         """{"item": item | None, "how": "code" | "name" | "fuzzy" | None, "score": float, "candidates": [items]}."""

@@ -8,6 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from .. import codes
 from ..api import ApiError, Call, endpoint, not_found
 from ..perms import require_company_edit
 
@@ -89,10 +90,10 @@ ITEM_COLS = ("code", "name_en", "name_ar", "type", "stock_uom_id", "dispensing_u
              "description", "grade", "dosage_form", "cleaning_group", "lead_time_days", "moq", "safety_stock",
              "qc_release_days", "shelf_life_months", "pack_size", "units_per_shipper", "standard_cost",
              "test_before_sale", "release_lead_days", "active", "hold_min_hours", "hold_max_hours", "release_at_risk_allowed",
-             "not_stock_controlled", "assay_basis")
+             "not_stock_controlled", "assay_basis", "customer_code")
 
 ITEM_LIST_SQL = """
-SELECT i.id, i.code, i.name_en, i.name_ar, i.type, i.stock_uom_id, su.code AS stock_uom, i.dosage_form,
+SELECT i.id, i.code, i.customer_code, i.name_en, i.name_ar, i.type, i.stock_uom_id, su.code AS stock_uom, i.dosage_form,
        i.active, i.updated_at,
        (SELECT b.version FROM boms b WHERE b.item_id = i.id AND b.status = 'active') AS active_bom_version,
        (SELECT count(*) FROM boms b WHERE b.item_id = i.id) AS bom_versions
@@ -126,6 +127,12 @@ class ItemFields(BaseModel):
     release_at_risk_allowed: bool | None = None
     not_stock_controlled: bool | None = None
     assay_basis: Literal["as_is", "dried"] | None = None
+    customer_code: str | None = Field(default=None, max_length=80)
+
+    @field_validator("customer_code", mode="before")
+    @classmethod
+    def _cust(cls, v):
+        return codes.clean_customer(v)
 
     @field_validator("name_ar", "description", "grade", "dosage_form", "cleaning_group", mode="before")
     @classmethod
@@ -139,14 +146,15 @@ class ItemFields(BaseModel):
 
 
 class ItemIn(ItemFields):
-    code: str
+    code: str | None = None             # not used when the company has internal codes switched on
     name_en: str = Field(min_length=1, max_length=160)
     type: Literal["raw_material", "packaging", "wip", "semi_finished", "finished"]
     stock_uom_id: str
 
-    @field_validator("code")
+    @field_validator("code", mode="before")
     @classmethod
-    def _c(cls, v): return _code(v, 40).upper()
+    def _c(cls, v):
+        return _code(v, 40).upper() if isinstance(v, str) and v.strip() else None
 
 
 def _check_group(call: Call, code: str | None) -> None:
@@ -182,6 +190,7 @@ def _item_detail(call: Call, item_id) -> dict:
         "SELECT DISTINCT i.id, i.code, i.name_en, i.name_ar, b.version, b.status FROM bom_lines l"
         "  JOIN boms b ON b.id = l.bom_id JOIN items i ON i.id = b.item_id"
         " WHERE l.component_item_id = %s AND b.status <> 'archived' ORDER BY i.code", item["id"])
+    item["same_customer_code"] = codes.same_customer_code(call.tx, "items", str(item["id"]), item["customer_code"])
     return item
 
 
@@ -199,8 +208,8 @@ def list_items(call: Call):
         params.append(q["active"] == "true")
     if q.get("q"):
         term = "%" + q["q"].replace("%", r"\%").replace("_", r"\_")[:80] + "%"
-        where.append("(i.code ILIKE %s OR i.name_en ILIKE %s OR i.name_ar ILIKE %s)")
-        params += [term, term, term]
+        where.append("(i.code ILIKE %s OR i.customer_code ILIKE %s OR i.name_en ILIKE %s OR i.name_ar ILIKE %s)")
+        params += [term, term, term, term]
     rows = call.tx.q(ITEM_LIST_SQL + " WHERE " + " AND ".join(where) + " ORDER BY i.code LIMIT 2000", *params)
     return {"items": rows}
 
@@ -214,7 +223,11 @@ def get_item(call: Call):
 def create_item(call: Call):
     require_company_edit(call)
     b: ItemIn = call.body
-    if call.tx.val("SELECT 1 FROM items WHERE upper(code) = %s", b.code):
+    if codes.settings(call.tx)["enabled"]:
+        b.code = codes.next_code(call.tx, "items", b.type)
+    elif not b.code:
+        raise ApiError(422, "invalid", "Some fields need attention.", fields={"code": "Enter a code."})
+    elif call.tx.val("SELECT 1 FROM items WHERE upper(code) = %s", b.code):
         raise ApiError(409, "duplicate", "Some fields need attention.", fields={"code": "This code is already used."})
     _check_uoms(call, b.stock_uom_id, b.dispensing_uom_id)
     _check_group(call, b.cleaning_group)

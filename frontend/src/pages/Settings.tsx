@@ -9,6 +9,7 @@ import { navigate } from "../lib/router";
 import { useSession, type Policy } from "../lib/session";
 import type { StringKey } from "../lib/strings";
 import { OrderTemplatesTab } from "./orders/OrderTemplates";
+import { CodesTab, type CodesInfo } from "./CodesSettings";
 
 interface SettingsData {
   company: { id: string; code: string; name: string; country: string; timezone: string; default_language: "en" | "ar"; cost_currency: string };
@@ -19,9 +20,10 @@ interface SettingsData {
   terminology_defaults: Record<string, { en: string; ar: string }>;
   security: Policy;
   security_limits: Record<string, [number, number]>;
+  codes: CodesInfo;
 }
 
-const TABS = ["company", "features", "terms", "security", "orders"] as const;
+const TABS = ["company", "features", "codes", "terms", "security", "orders"] as const;
 type Tab = (typeof TABS)[number];
 
 function useSaver(onSaved: (d: SettingsData) => void) {
@@ -223,7 +225,7 @@ export function Settings() {
   const initialTab = new URLSearchParams(window.location.search).get("tab") as Tab | null;
   const [tab, setTabState] = useState<Tab>(initialTab && TABS.includes(initialTab) ? initialTab : "company");
   const setTab = (x: Tab) => { setTabState(x); navigate(`/settings?tab=${x}`, true); };
-  const labels: Record<Tab, StringKey> = { company: "settings.tab.company", features: "settings.tab.features", terms: "settings.tab.terms", security: "settings.tab.security", orders: "settings.tab.orders" };
+  const labels: Record<Tab, StringKey> = { company: "settings.tab.company", features: "settings.tab.features", codes: "settings.tab.codes", terms: "settings.tab.terms", security: "settings.tab.security", orders: "settings.tab.orders" };
   return (
     <>
       <PageHead title={t("settings.title")} lead={t("settings.lead", { company: me?.tenant?.name ?? "" })} />
@@ -238,6 +240,7 @@ export function Settings() {
         <div role="tabpanel">
           {tab === "company" && <CompanyTab data={data} onSaved={setData} />}
           {tab === "features" && <FeaturesTab key={JSON.stringify(data.features)} data={data} onSaved={setData} />}
+          {tab === "codes" && <CodesTab key={JSON.stringify(data.codes)} data={data} onSaved={setData} />}
           {tab === "terms" && <TermsTab data={data} onSaved={setData} />}
           {tab === "security" && <SecurityTab key={JSON.stringify(data.security)} data={data} onSaved={setData} />}
           {tab === "orders" && <OrderTemplatesTab />}

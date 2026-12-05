@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from .. import codes
 from ..api import ApiError, Call, endpoint, not_found
 from ..defaults import FEATURES, TERMS, effective_features, effective_terms, feature_preset
 from ..security import POLICY_LIMITS, effective_policy, hash_password, temporary_password
@@ -229,7 +230,109 @@ def get_settings(call: Call):
         "terminology_defaults": TERMS,
         "security": effective_policy(t["security"]),
         "security_limits": POLICY_LIMITS,
+        "codes": _codes_info(call),
     }
+
+
+def _codes_info(call: Call) -> dict:
+    s = codes.settings(call.tx)
+    nxt = codes.next_numbers(call.tx, s)
+    counts = call.tx.one(
+        "SELECT (SELECT count(*) FROM items) AS items, (SELECT count(*) FROM resources) AS resources,"
+        "       (SELECT count(*) FROM items WHERE customer_code IS NOT NULL) AS items_with_customer,"
+        "       (SELECT count(*) FROM resources WHERE customer_code IS NOT NULL) AS resources_with_customer")
+    counts["to_convert"] = len(_conversions(call, s))
+    return {"settings": s, "next": nxt, "defaults": {"items": codes.ITEM_PREFIX, "resources": codes.RES_PREFIX},
+            "examples": {g: {k: codes.format_code(s, g, k, nxt[g][k]) for k in s[g]} for g in ("items", "resources")},
+            "counts": counts}
+
+
+class CodesIn(BaseModel):
+    enabled: bool
+    separator: str = Field(default="-", max_length=1)
+    digits: int = 5
+    items: dict[str, str] = Field(default_factory=dict)
+    resources: dict[str, str] = Field(default_factory=dict)
+    next: dict[str, dict[str, int]] = Field(default_factory=dict)
+
+
+@endpoint(auth="tenant_admin", body=CodesIn)
+def update_codes(call: Call):
+    b: CodesIn = call.body
+    clean = codes.validate(b.model_dump(exclude={"next"}))
+    codes.save(call.tx, clean)
+    current = codes.next_numbers(call.tx, clean)
+    fields = {}
+    for group in ("items", "resources"):
+        for kind, n in (b.next.get(group) or {}).items():
+            if kind not in clean[group]:
+                continue
+            if not 1 <= n <= 99999999:
+                fields[f"next.{group}.{kind}"] = "Use a number from 1 to 99999999."
+            elif n != current[group][kind]:
+                used = codes._max_used(call.tx, clean, group, kind)
+                if n <= used:
+                    fields[f"next.{group}.{kind}"] = f"Codes up to {codes.format_code(clean, group, kind, used)} are already used."
+                else:
+                    codes.set_next(call.tx, group, kind, n)
+    if fields:
+        raise ApiError(422, "invalid", "Some fields need attention.", fields=fields)
+    return get_settings.__wrapped__(call)
+
+
+def _conversions(call: Call, s: dict) -> list[dict]:
+    """Items and machines whose code is not yet an internal code of their type."""
+    out = []
+    for group, table in (("items", "items"), ("resources", "resources")):
+        for r in call.tx.q(f"SELECT id, code, customer_code, type, name_en FROM {table} ORDER BY type, code"):
+            if not codes.pattern(s, group, r["type"]).match(r["code"]):
+                out.append({"group": group, "id": str(r["id"]), "type": r["type"], "code": r["code"],
+                            "customer_code": r["customer_code"], "name": r["name_en"]})
+    return out
+
+
+@endpoint(auth="tenant_admin")
+def convert_codes(call: Call):
+    """Preview (or, with commit=1, apply) giving existing items and machines internal codes. The old code becomes the
+    customer code where none is set; where one is set, the old code stays only in the audit trail."""
+    s = codes.settings(call.tx)
+    if not s["enabled"]:
+        raise ApiError(422, "codes_off", "Switch internal codes on first.")
+    todo = _conversions(call, s)
+    taken: set[str] = set()
+    rows = []
+    for r in todo:
+        if call.query.get("commit") == "1":
+            new = codes.next_code(call.tx, r["group"], r["type"], s)
+        else:
+            new = _peek(call, s, r["group"], r["type"], taken)
+        rows.append(dict(r, new_code=new, new_customer_code=r["customer_code"] or r["code"],
+                         old_code_lost=bool(r["customer_code"]) and r["customer_code"].strip().upper() != r["code"].upper()))
+    if call.query.get("commit") == "1" and rows:
+        for r in rows:
+            table = "items" if r["group"] == "items" else "resources"
+            call.tx.x(f"UPDATE {table} SET code = %s, customer_code = %s WHERE id = %s::uuid", r["new_code"], r["new_customer_code"], r["id"])
+        call.tx.event("CODES_CONVERTED", "items", None, "internal codes",
+                      {"items": sum(1 for r in rows if r["group"] == "items"),
+                       "machines": sum(1 for r in rows if r["group"] == "resources"),
+                       "changes": [[r["code"], r["new_code"]] for r in rows[:500]]})
+    return {"rows": rows[:2000], "count": len(rows), "committed": call.query.get("commit") == "1"}
+
+
+def _peek(call: Call, s: dict, group: str, kind: str, taken: set[str]) -> str:
+    key = (group, kind)
+    nxt = getattr(call, "_peek_next", None)
+    if nxt is None:
+        nxt = call._peek_next = {}
+    if key not in nxt:
+        nxt[key] = codes.next_numbers(call.tx, s)[group][kind]
+    table = "items" if group == "items" else "resources"
+    while True:
+        code = codes.format_code(s, group, kind, nxt[key])
+        nxt[key] += 1
+        if code.upper() not in taken and not call.tx.val(f"SELECT 1 FROM {table} WHERE upper(code) = %s", code.upper()):
+            taken.add(code.upper())
+            return code
 
 
 class CompanyPatch(BaseModel):

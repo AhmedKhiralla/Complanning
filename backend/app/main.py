@@ -55,6 +55,8 @@ API_ROUTES = [
     Route("/api/settings/features", company.update_features, methods=["PUT"]),
     Route("/api/settings/terminology", company.update_terminology, methods=["PUT"]),
     Route("/api/settings/security", company.update_security, methods=["PUT"]),
+    Route("/api/settings/codes", company.update_codes, methods=["PUT"]),
+    Route("/api/settings/codes/convert", company.convert_codes, methods=["POST"]),
     # Master data: company-wide
     Route("/api/uoms", master.list_uoms, methods=["GET"]),
     Route("/api/uoms", master.create_uom, methods=["POST"]),

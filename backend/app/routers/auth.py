@@ -118,13 +118,14 @@ def me_payload(call: Call) -> dict:
         "sites": [],
     }
     if u["tenant_id"]:
-        t = tx.one("SELECT id, code, name, country, timezone, default_language, features, terminology, cost_currency"
+        t = tx.one("SELECT id, code, name, country, timezone, default_language, features, terminology, cost_currency, code_settings"
                    " FROM tenants WHERE id = %s", u["tenant_id"])
         data["tenant"] = {
             "id": t["id"], "code": t["code"], "name": t["name"], "country": t["country"],
             "timezone": t["timezone"], "default_language": t["default_language"], "cost_currency": t["cost_currency"],
             "features": effective_features(t["features"]),
             "terminology": effective_terms(t["terminology"]),
+            "internal_codes": bool((t["code_settings"] or {}).get("enabled")),
             "assistant": bool(settings.ai_api_key) and effective_features(t["features"]).get("ai_assistant", True),
         }
         if u["is_tenant_admin"]:

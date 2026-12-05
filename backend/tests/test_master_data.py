@@ -220,9 +220,9 @@ def test_excel_import_all_or_nothing(pharma):
     wb = Workbook()
     ws = wb.active
     ws.append(ws_head)
-    ws.append(["RM-NEW-1", "Raw material", "New excipient", None, "KG"] + [None] * 17)
-    ws.append(["RM-TALC", "Raw material", "Purified talc (updated)", None, "KG"] + [None] * 17)
-    ws.append(["RM-BAD", "Unknown type", "Bad row", None, "XX"] + [None] * 17)
+    ws.append(["RM-NEW-1", None, "Raw material", "New excipient", None, "KG"] + [None] * 17)
+    ws.append(["RM-TALC", None, "Raw material", "Purified talc (updated)", None, "KG"] + [None] * 17)
+    ws.append(["RM-BAD", None, "Unknown type", "Bad row", None, "XX"] + [None] * 17)
     buf = io.BytesIO(); wb.save(buf)
     status, summary = _upload(admin, "/api/master/import?entity=items&commit=1", buf.getvalue())
     assert status == 200 and summary["committed"] is False and summary["error_count"] == 1

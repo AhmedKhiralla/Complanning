@@ -7,6 +7,7 @@ import { guideAr, guideEn } from "./strings_guide";
 import { ordersAr, ordersEn } from "./strings_orders";
 import { simAr, simEn } from "./strings_sim";
 import { aiImportAr, aiImportEn } from "./strings_aiimport";
+import { codesAr, codesEn } from "./strings_codes";
 
 const enBase = {
   "app.name": "Complanning",
@@ -391,7 +392,7 @@ const enBase = {
   "forbidden.body": "Ask your company administrator for the role you need.",
 };
 
-export const en = { ...enBase, ...masterEn, ...rulesEn, ...demandEn, ...plansEn, ...guideEn, ...ordersEn, ...simEn, ...aiImportEn };
+export const en = { ...enBase, ...masterEn, ...rulesEn, ...demandEn, ...plansEn, ...guideEn, ...ordersEn, ...simEn, ...aiImportEn, ...codesEn };
 export type StringKey = keyof typeof en;
 
 const arBase: Record<keyof typeof enBase, string> = {
@@ -764,4 +765,4 @@ const arBase: Record<keyof typeof enBase, string> = {
   "forbidden.body": "اطلب من مسؤول شركتك الدور المناسب.",
 };
 
-export const ar: Record<StringKey, string> = { ...arBase, ...masterAr, ...rulesAr, ...demandAr, ...plansAr, ...guideAr, ...ordersAr, ...simAr, ...aiImportAr };
+export const ar: Record<StringKey, string> = { ...arBase, ...masterAr, ...rulesAr, ...demandAr, ...plansAr, ...guideAr, ...ordersAr, ...simAr, ...aiImportAr, ...codesAr };

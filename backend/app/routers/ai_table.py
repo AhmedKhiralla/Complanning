@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from .. import doc_read
 from ..api import ApiError, Call, endpoint
+from .. import codes
 from ..assistant import client
 from ..matching import ItemIndex, UnitIndex, norm
 from ..perms import require_company_edit
@@ -46,10 +47,18 @@ def targets(call: Call, entity: str) -> list[dict]:
     uoms = [u["code"] for u in _uoms(call)]
     out = []
     if entity in ("items", "machines"):
-        for h, _f, kind, req in excel.ENTITIES[entity]:
+        internal = codes.settings(call.tx)["enabled"]
+        for h, f, kind, req in excel.ENTITIES[entity]:
             allowed = {"item_type": list(excel.TYPE_NAMES.values()), "res_type": list(excel.RES_TYPES.values()),
                        "uom": uoms, "bool": ["yes", "no"], "assay_basis": ["as is", "dried"]}.get(kind)
-            out.append({"header": h, "required": req, "kind": kind, "hint": KIND_HINT.get(kind, ""), "allowed": allowed})
+            hint = KIND_HINT.get(kind, "")
+            if f == "code" and internal:
+                req, hint = False, ("Complanning's own internal code (like RM-00012). Map it only if the file already has these "
+                                    "codes; the company's own codes go to Customer code.")
+            elif f == "customer_code":
+                hint = ("The company's own code (ERP, SAP, warehouse)." if internal else
+                        "A second code the company uses (ERP, SAP), if the file has one besides the main code.")
+            out.append({"header": h, "required": req, "kind": kind, "hint": hint, "allowed": allowed})
     elif entity == "demand":
         markets = [r["code"] for r in call.tx.q("SELECT code FROM markets ORDER BY code")]
         kinds = {"Product code": "item_ref", "Market": "market", "Month (YYYY-MM)": "month", "Quantity": "number",

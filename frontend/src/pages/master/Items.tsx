@@ -17,7 +17,7 @@ type Tab = "general" | "planning" | "units" | "markets" | "usage";
 
 const FIELDS = ["name_en", "name_ar", "stock_uom_id", "dispensing_uom_id", "density_kg_per_l", "description", "grade",
   "dosage_form", "cleaning_group", "lead_time_days", "moq", "safety_stock", "qc_release_days", "shelf_life_months",
-  "pack_size", "units_per_shipper", "standard_cost", "release_lead_days", "assay_basis"] as const;
+  "pack_size", "units_per_shipper", "standard_cost", "release_lead_days", "assay_basis", "customer_code"] as const;
 const NUMERIC = new Set(["density_kg_per_l", "lead_time_days", "moq", "safety_stock", "qc_release_days", "shelf_life_months",
   "pack_size", "units_per_shipper", "standard_cost", "release_lead_days"]);
 
@@ -223,6 +223,7 @@ function ItemSheet({ itemId, uoms, onClose, onSaved, defaultType }: { itemId: st
   const { me } = useSession();
   const costsOn = feature("costs");
   const costCurrency = me?.tenant?.cost_currency ?? "";
+  const internal = !!me?.tenant?.internal_codes;
 
   const save = async () => {
     setBusy(true); setErrs({}); setGeneral(null);
@@ -231,7 +232,7 @@ function ItemSheet({ itemId, uoms, onClose, onSaved, defaultType }: { itemId: st
     body.assay_basis = f.assay_basis || "as_is";
     try {
       if (isNew) {
-        const d = await post<ItemDetail>("/api/items", { ...body, code, type });
+        const d = await post<ItemDetail>("/api/items", { ...body, ...(internal ? {} : { code }), type });
         toast(t("items.savedToast")); onSaved(); onClose();
         if (PRODUCIBLE.includes(d.type)) navigate(`/master/boms/${d.id}`);
       } else {
@@ -263,11 +264,22 @@ function ItemSheet({ itemId, uoms, onClose, onSaved, defaultType }: { itemId: st
           {general && formTab && <Notice tone="danger">{general}</Notice>}
           {tab === "general" && <>
             <div className="grid-2">
-              <TextField label={t("items.f.code")} hint={isNew ? t("items.f.codeHint") : undefined} value={code} dir="ltr" maxLength={40}
-                disabled={!isNew || ro} onChange={(v) => setCode(v.toUpperCase())} error={errs.code} required />
+              {isNew && internal ? (
+                <TextField label={t("items.f.code")} hint={t("codes.autoHint")} value="" placeholder={t("codes.auto")} dir="ltr" disabled onChange={() => {}} />
+              ) : (
+                <TextField label={t("items.f.code")} hint={isNew ? t("items.f.codeHint") : undefined} value={code} dir="ltr" maxLength={40}
+                  disabled={!isNew || ro} onChange={(v) => setCode(v.toUpperCase())} error={errs.code} required />
+              )}
               <SelectField label={t("items.f.type")} value={type} disabled={!isNew || ro} onChange={(v) => setType(v as ItemType)}
                 hint={!isNew ? t("items.f.typeLocked") : undefined} options={ITEM_TYPES.map((x) => ({ value: x, label: t(`type.${x}` as never) }))} />
             </div>
+            <div className="grid-2">
+              <TextField label={t("codes.customer")} hint={t("codes.customerHint")} value={f.customer_code ?? ""} onChange={set("customer_code")}
+                error={errs.customer_code} disabled={ro} dir="ltr" maxLength={60} />
+            </div>
+            {!!item?.same_customer_code?.length && (
+              <Notice tone="warn">{t("codes.sameCustomer", { code: item.customer_code ?? "", others: item.same_customer_code.join(", ") })}</Notice>
+            )}
             <TextField label={t("items.f.nameEn")} value={f.name_en ?? ""} onChange={set("name_en")} error={errs.name_en} disabled={ro} dir="ltr" required />
             <TextField label={t("items.f.nameAr")} value={f.name_ar ?? ""} onChange={set("name_ar")} disabled={ro} dir="rtl" lang="ar" />
             <div className="grid-2">
@@ -356,7 +368,7 @@ function ItemSheet({ itemId, uoms, onClose, onSaved, defaultType }: { itemId: st
 export function Items() {
   const { t, lang, number } = useI18n();
   const { editCompany, admin } = usePerms();
-  const { siteId } = useSession();
+  const { siteId, me } = useSession();
   const [q, setQ] = useState("");
   const [type, setType] = useState<ItemType | "">("");
   const [newType] = useState<ItemType | undefined>(() => (new URLSearchParams(window.location.search).get("new") === "produced" ? "finished" : undefined));
@@ -374,7 +386,8 @@ export function Items() {
     return c;
   }, [all]);
   const rows = all.filter((i) => (!type || i.type === type) && (!q.trim() ||
-    [i.code, i.name_en, i.name_ar ?? ""].some((s) => s.toLowerCase().includes(q.trim().toLowerCase()))));
+    [i.code, i.customer_code ?? "", i.name_en, i.name_ar ?? ""].some((s) => s.toLowerCase().includes(q.trim().toLowerCase()))));
+  const showCust = all.some((i) => i.customer_code) || !!me?.tenant?.internal_codes;
 
   return (
     <>
@@ -402,13 +415,14 @@ export function Items() {
         ) : (
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>{t("common.code")}</th><th>{t("common.name")}</th><th>{t("items.f.type")}</th><th>{t("items.stockUnit")}</th><th>{t("items.bom")}</th></tr></thead>
-              {items.loading && !items.data ? <LoadingRows cols={5} rows={8} /> : (
+              <thead><tr><th>{t("common.code")}</th>{showCust && <th>{t("codes.customer")}</th>}<th>{t("common.name")}</th><th>{t("items.f.type")}</th><th>{t("items.stockUnit")}</th><th>{t("items.bom")}</th></tr></thead>
+              {items.loading && !items.data ? <LoadingRows cols={showCust ? 6 : 5} rows={8} /> : (
                 <tbody>
                   {rows.map((i) => (
                     <tr key={i.id} className={`clickable ${i.active ? "" : "inactive"}`} tabIndex={0} onClick={() => setOpen(i.id)}
                       onKeyDown={(e) => { if (e.key === "Enter") setOpen(i.id); }}>
                       <td className="mono-id cell-main" dir="ltr" style={{ textAlign: "start" }}>{i.code}</td>
+                      {showCust && <td className="mono-id subtle" dir="ltr" style={{ textAlign: "start" }}>{i.customer_code ?? ""}</td>}
                       <td>{nameOf(i, lang)}{!i.active && <span className="subtle small"> · {t("items.inactive")}</span>}</td>
                       <td><TypeBadge type={i.type} /></td>
                       <td className="mono-id">{i.stock_uom}</td>

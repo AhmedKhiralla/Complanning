@@ -7,7 +7,7 @@ import {
 import { ExcelMenu, NumberField, ReadOnlyNote, SampleDataButton, str } from "../../components/master";
 import { del, get, patch, post } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
-import { usePerms } from "../../lib/session";
+import { usePerms, useSession } from "../../lib/session";
 import { useFeature } from "../../components/rules";
 import { nameOf, type Downtime, type Resource } from "../../lib/types";
 
@@ -19,7 +19,8 @@ function MachineSheet({ siteId, res, areas, onClose, onSaved }: { siteId: string
   const toast = useToast();
   const [f, setF] = useState({ code: res?.code ?? "", name_en: res?.name_en ?? "", name_ar: res?.name_ar ?? "", type: res?.type ?? "machine",
     area: res?.area ?? "", location: res?.location ?? "", efficiency_pct: str(res?.efficiency_pct ?? 100), notes: res?.notes ?? "", active: res?.active ?? true,
-    dirty_hold_hours: str(res?.dirty_hold_hours), clean_hold_hours: str(res?.clean_hold_hours) });
+    dirty_hold_hours: str(res?.dirty_hold_hours), clean_hold_hours: str(res?.clean_hold_hours), customer_code: res?.customer_code ?? "" });
+  const internal = !!useSession().me?.tenant?.internal_codes;
   const holdsOn = useFeature()("equipment_hold_times");
   const [errs, setErrs] = useState<Record<string, string>>({});
   const [general, setGeneral] = useState<string | null>(null);
@@ -28,12 +29,14 @@ function MachineSheet({ siteId, res, areas, onClose, onSaved }: { siteId: string
   const submit = async () => {
     setBusy(true); setErrs({}); setGeneral(null);
     const body = { name_en: f.name_en, name_ar: f.name_ar || null, type: f.type, area: f.area || null, location: f.location || null,
-      efficiency_pct: Number(f.efficiency_pct || 100), notes: f.notes || null,
+      efficiency_pct: Number(f.efficiency_pct || 100), notes: f.notes || null, customer_code: f.customer_code.trim() || null,
       dirty_hold_hours: f.dirty_hold_hours === "" ? null : Number(f.dirty_hold_hours), clean_hold_hours: f.clean_hold_hours === "" ? null : Number(f.clean_hold_hours) };
     try {
-      if (res) await patch(`/api/resources/${res.id}`, { ...body, active: f.active });
-      else await post(`/api/sites/${siteId}/resources`, { ...body, code: f.code });
-      toast(t("machines.savedToast")); onSaved(); onClose();
+      const d = res ? await patch<{ customer_code: string | null; same_customer_code?: string[] }>(`/api/resources/${res.id}`, { ...body, active: f.active })
+        : await post<{ code: string }>(`/api/sites/${siteId}/resources`, { ...body, ...(internal ? {} : { code: f.code }) });
+      const same = (d as { same_customer_code?: string[] }).same_customer_code;
+      toast(same?.length ? t("codes.sameCustomer", { code: f.customer_code, others: same.join(", ") }) : t("machines.savedToast"));
+      onSaved(); onClose();
     } catch (e) { setErrs(fieldErrors(e)); setGeneral(errorText(e, t)); setBusy(false); }
   };
   return (
@@ -41,9 +44,17 @@ function MachineSheet({ siteId, res, areas, onClose, onSaved }: { siteId: string
       footer={<><Button onClick={onClose}>{t("common.cancel")}</Button><Button type="submit" variant="primary" busy={busy}>{res ? t("common.save") : t("common.create")}</Button></>}>
       {general && <Notice tone="danger">{general}</Notice>}
       <div className="grid-2">
-        <TextField label={t("machines.f.code")} hint={!res ? t("machines.f.codeHint") : undefined} value={f.code} dir="ltr" maxLength={20}
-          disabled={!!res} onChange={(v) => set("code")(v.toUpperCase())} error={errs.code} required />
+        {!res && internal ? (
+          <TextField label={t("machines.f.code")} hint={t("codes.autoHint")} value="" placeholder={t("codes.auto")} dir="ltr" disabled onChange={() => {}} />
+        ) : (
+          <TextField label={t("machines.f.code")} hint={!res ? t("machines.f.codeHint") : undefined} value={f.code} dir="ltr" maxLength={20}
+            disabled={!!res} onChange={(v) => set("code")(v.toUpperCase())} error={errs.code} required />
+        )}
         <SelectField label={t("machines.f.type")} value={f.type} onChange={set("type")} options={RES_TYPES.map((x) => ({ value: x, label: t(`res.${x}` as never) }))} />
+      </div>
+      <div className="grid-2">
+        <TextField label={t("codes.customer")} hint={t("codes.customerHint")} value={f.customer_code} dir="ltr" maxLength={60}
+          onChange={set("customer_code")} error={errs.customer_code} />
       </div>
       <TextField label={t("items.f.nameEn")} value={f.name_en} dir="ltr" onChange={set("name_en")} error={errs.name_en} required />
       <TextField label={t("items.f.nameAr")} value={f.name_ar} dir="rtl" lang="ar" onChange={set("name_ar")} />
@@ -107,6 +118,7 @@ function DowntimeSheet({ siteId, machines, onClose, onSaved }: { siteId: string;
 export function Machines() {
   const { t, lang, qty, number, dateTime } = useI18n();
   const { editSite, site, siteId, admin } = usePerms();
+  const { me } = useSession();
   const toast = useToast();
   const [q, setQ] = useState("");
   const res = useLoad(() => (siteId ? get<{ items: Resource[] }>(`/api/sites/${siteId}/resources`) : Promise.resolve(null)), [siteId]);
@@ -117,7 +129,8 @@ export function Machines() {
   if (!siteId) return <><PageHead title={t("machines.title")} /><Notice>{t("common.noSite")}</Notice></>;
   const canEdit = editSite(siteId);
   const all = res.data?.items ?? [];
-  const rows = all.filter((r) => !q.trim() || [r.code, r.name_en, r.name_ar ?? "", r.area ?? ""].some((s) => s.toLowerCase().includes(q.trim().toLowerCase())));
+  const showCust = all.some((r) => r.customer_code) || !!me?.tenant?.internal_codes;
+  const rows = all.filter((r) => !q.trim() || [r.code, r.customer_code ?? "", r.name_en, r.name_ar ?? "", r.area ?? ""].some((s) => s.toLowerCase().includes(q.trim().toLowerCase())));
   const areas = Array.from(new Set(all.map((r) => r.area).filter(Boolean) as string[])).sort();
   const groups = Array.from(new Set(rows.map((r) => r.area ?? ""))).sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
   const tz = site?.timezone;
@@ -144,15 +157,16 @@ export function Machines() {
         ) : (
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>{t("common.code")}</th><th>{t("common.name")}</th><th>{t("machines.f.type")}</th><th className="num">{t("machines.efficiency")}</th><th className="num">{t("machines.routings")}</th><th>{t("common.status")}</th></tr></thead>
-              {!res.data ? <LoadingRows cols={6} rows={8} /> : (
+              <thead><tr><th>{t("common.code")}</th>{showCust && <th>{t("codes.customer")}</th>}<th>{t("common.name")}</th><th>{t("machines.f.type")}</th><th className="num">{t("machines.efficiency")}</th><th className="num">{t("machines.routings")}</th><th>{t("common.status")}</th></tr></thead>
+              {!res.data ? <LoadingRows cols={showCust ? 7 : 6} rows={8} /> : (
                 <tbody>
                   {groups.map((g) => (
                     <Fragment key={g || "none"}>
-                      <tr className="group-row"><td colSpan={6}><strong>{g || t("machines.noArea")}</strong></td></tr>
+                      <tr className="group-row"><td colSpan={showCust ? 7 : 6}><strong>{g || t("machines.noArea")}</strong></td></tr>
                       {rows.filter((r) => (r.area ?? "") === g).map((r) => (
                         <tr key={r.id} className={`${canEdit ? "clickable" : ""} ${r.active ? "" : "inactive"}`} onClick={() => canEdit && setOpen(r)}>
                           <td className="mono-id cell-main" dir="ltr" style={{ textAlign: "start" }}>{r.code}</td>
+                          {showCust && <td className="mono-id subtle" dir="ltr" style={{ textAlign: "start" }}>{r.customer_code ?? ""}</td>}
                           <td>{nameOf(r, lang)}</td>
                           <td className="muted">{t(`res.${r.type}` as never)}</td>
                           <td className="num">{qty(r.efficiency_pct, 1)}%</td>

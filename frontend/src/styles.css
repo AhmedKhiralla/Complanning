@@ -1388,3 +1388,10 @@ ul.plain { margin: 4px 0 0; padding-inline-start: 18px; }
 .aiu-preview td, .aiu-preview th { white-space: nowrap; font-size: 12px; }
 .ai-how.none { color: var(--danger); font-weight: 600; }
 .ai-how.ai, .ai-how.rule, .ai-how.unit, .ai-how.date, .ai-how.number, .ai-how.name { color: var(--text-2); }
+
+/* Company settings → Codes */
+.codes-table .input { max-width: 120px; }
+.codes-table td { vertical-align: top; }
+.code-chip { font-family: var(--mono, ui-monospace, monospace); font-size: 13px; padding: 3px 8px; border-radius: 6px;
+  background: color-mix(in srgb, var(--brand) 10%, transparent); color: var(--brand); white-space: nowrap; }
+.codes-convert { display: flex; align-items: center; gap: 12px; justify-content: space-between; flex-wrap: wrap; width: 100%; }

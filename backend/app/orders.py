@@ -20,7 +20,7 @@ from .units import UnitBook
 
 # ------------------------------------------------------------------ template vocabulary
 HEADER_FIELDS = {
-    "product_name": "Product Name", "product_code": "Product Code", "batch_number": "Batch No.",
+    "product_name": "Product Name", "product_code": "Product Code", "product_customer_code": "Customer Code", "batch_number": "Batch No.",
     "batch_size": "Batch size", "date_issued": "Date Issued", "order_number": "Order Number",
     "mfg_date": "MFG date", "exp_date": "EXP Date", "shelf_life": "Shelf life", "bom_version": "BOM version",
     "planned_start": "Planned start", "planned_end": "Planned end", "plan": "Plan", "site": "Site",
@@ -29,7 +29,7 @@ COLUMNS = {
     "ser": "Ser. No.", "name": "Item Name", "code": "Item code", "qty_required": "Req. quantity",
     "qty_issued": "Issued quantity", "uom": "U/M", "lot": "Lot No.", "qc": "QC No.", "assay": "Assay / potency",
     "remarks": "Remarks", "dispensed_by": "Dispensed by", "checked_by": "Checked by",
-    "lot_qty": "Lot quantity", "supplier": "Supplier", "lot_expiry": "Lot expiry",
+    "lot_qty": "Lot quantity", "supplier": "Supplier", "lot_expiry": "Lot expiry", "customer_code": "Customer code",
 }
 ITEM_TYPES = ("raw_material", "packaging", "wip", "semi_finished", "finished")
 
@@ -125,7 +125,7 @@ def build_content(tx, order: dict, template: dict, plan: dict | None, site: dict
     """Everything printed on one order. `batch` is the plan batch (None when the plan or batch no longer exists:
     the order then keeps what it had)."""
     tz = ZoneInfo(site.get("timezone") or "UTC")
-    item = tx.one("SELECT i.id, i.code, i.name_en, i.name_ar, i.shelf_life_months, u.code AS uom FROM items i"
+    item = tx.one("SELECT i.id, i.code, i.customer_code, i.name_en, i.name_ar, i.shelf_life_months, u.code AS uom FROM items i"
                   " JOIN uoms u ON u.id = i.stock_uom_id WHERE i.id = %s::uuid", str(order["item_id"]))
     lines: list[dict] = []
     values: dict[str, str] = {}
@@ -155,7 +155,7 @@ def build_content(tx, order: dict, template: dict, plan: dict | None, site: dict
                         ln["qc"] = f"{ln['qc']} ({ln['lot_qty']})"
     lines = [{k: v for k, v in ln.items() if not k.startswith("_")} for ln in lines]
     values.update({
-        "product_name": item["name_en"], "product_code": item["code"], "batch_number": order["batch_number"],
+        "product_name": item["name_en"], "product_code": item["code"], "product_customer_code": item["customer_code"] or "", "batch_number": order["batch_number"],
         "date_issued": _date(issued_on), "order_number": order["number"], "shelf_life": _shelf(item["shelf_life_months"]),
         "plan": plan["name"] if plan else "", "site": f"{site['code']} · {site['name']}",
     })
@@ -184,7 +184,7 @@ def material_lines(tx, site: dict, plan: dict | None, batch: dict, types: list[s
                               feats.get("assay_compensation", True))
     needs, _probs = line_needs(book, lines, Decimal(str(batch["quantity"])) / expected, feats, factors)
     comps = {str(r["id"]): r for r in tx.q(
-        "SELECT i.id, i.code, i.name_en, i.type, i.not_stock_controlled, u.code AS uom FROM items i JOIN uoms u ON u.id = i.stock_uom_id"
+        "SELECT i.id, i.code, i.customer_code, i.name_en, i.type, i.not_stock_controlled, u.code AS uom FROM items i JOIN uoms u ON u.id = i.stock_uom_id"
         " WHERE i.id = ANY(string_to_array(%s, ',')::uuid[])", ",".join(str(l["component_item_id"]) for l in lines))}
     out = []
     for l, need in needs:
@@ -192,7 +192,7 @@ def material_lines(tx, site: dict, plan: dict | None, batch: dict, types: list[s
         if c["type"] not in types:
             continue
         f = factors.get(str(l["component_item_id"])) if l["assay_compensated"] else None
-        out.append({"name": c["name_en"], "code": c["code"], "qty_required": _num(need), "uom": c["uom"],
+        out.append({"name": c["name_en"], "code": c["code"], "customer_code": c["customer_code"] or "", "qty_required": _num(need), "uom": c["uom"],
                     "assay": f"× {_num(f, 4)}" if f else "", "_item_id": str(c["id"]), "_need": need,
                     "_lots": c["type"] in LOT_TYPES and not c["not_stock_controlled"]})
     for i, r in enumerate(out, start=1):

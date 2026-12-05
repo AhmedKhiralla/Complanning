@@ -60,7 +60,7 @@ def _f(d: Decimal | None) -> float | None:
 
 def _items(call: Call) -> list[dict]:
     return [dict(r, id=str(r["id"]), stock_uom_id=str(r["stock_uom_id"])) for r in call.tx.q(
-        "SELECT i.id, i.code, i.name_en, i.name_ar, i.type, i.active, i.stock_uom_id, u.code AS uom, u.dimension"
+        "SELECT i.id, i.code, i.customer_code, i.name_en, i.name_ar, i.type, i.active, i.stock_uom_id, u.code AS uom, u.dimension"
         "  FROM items i JOIN uoms u ON u.id = i.stock_uom_id ORDER BY i.code")]
 
 
@@ -69,7 +69,7 @@ def _uoms(call: Call) -> list[dict]:
 
 
 def _cand(i: dict) -> dict:
-    return {"id": i["id"], "code": i["code"], "name_en": i["name_en"], "name_ar": i.get("name_ar"), "type": i["type"],
+    return {"id": i["id"], "code": i["code"], "customer_code": i.get("customer_code"), "name_en": i["name_en"], "name_ar": i.get("name_ar"), "type": i["type"],
             "uom": i["uom"], "score": i.get("score")}
 
 

@@ -15,10 +15,11 @@ export interface Market { id: string; code: string; name_en: string; name_ar: st
 export interface ItemRow {
   id: string; code: string; name_en: string; name_ar: string | null; type: ItemType; stock_uom_id: string;
   stock_uom: string; dosage_form: string | null; active: boolean; active_bom_version: number | null; bom_versions: number;
-  updated_at: string;
+  updated_at: string; customer_code?: string | null;
 }
 
 export interface ItemDetail extends ItemRow {
+  same_customer_code?: string[];
   dispensing_uom_id: string | null; dispensing_uom: string | null; density_kg_per_l: number | null;
   description: string | null; grade: string | null; cleaning_group: string | null;
   lead_time_days: number | null; moq: number | null; safety_stock: number | null; qc_release_days: number | null;
@@ -60,7 +61,7 @@ export interface Resource {
   id: string; site_id: string; code: string; name_en: string; name_ar: string | null;
   type: "machine" | "qc_lab" | "room" | "operator_group"; area: string | null; location: string | null;
   efficiency_pct: number; notes: string | null; active: boolean; routing_count: number;
-  dirty_hold_hours: number | null; clean_hold_hours: number | null;
+  dirty_hold_hours: number | null; clean_hold_hours: number | null; customer_code?: string | null;
 }
 
 export interface Downtime {

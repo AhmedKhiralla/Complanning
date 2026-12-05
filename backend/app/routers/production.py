@@ -10,6 +10,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from .. import codes
 from ..defaults import effective_features
 from ..api import ApiError, Call, endpoint, not_found
 from ..holidays_builtin import builtin_holidays
@@ -21,7 +22,7 @@ log = logging.getLogger("complanning")
 
 # ================================================================== resources
 RES_SQL = """
-SELECT r.id, r.site_id, r.code, r.name_en, r.name_ar, r.type, r.area, r.location, r.efficiency_pct, r.notes,
+SELECT r.id, r.site_id, r.code, r.customer_code, r.name_en, r.name_ar, r.type, r.area, r.location, r.efficiency_pct, r.notes,
        r.active, r.updated_at, r.dirty_hold_hours, r.clean_hold_hours,
        (SELECT count(DISTINCT s.routing_id) FROM routing_step_resources sr JOIN routing_steps s ON s.id = sr.step_id
          WHERE sr.resource_id = r.id) AS routing_count
@@ -40,6 +41,12 @@ class ResourceFields(BaseModel):
     active: bool | None = None
     dirty_hold_hours: Decimal | None = Field(default=None, gt=0, le=8760)
     clean_hold_hours: Decimal | None = Field(default=None, gt=0, le=8760)
+    customer_code: str | None = Field(default=None, max_length=80)
+
+    @field_validator("customer_code", mode="before")
+    @classmethod
+    def _cust(cls, v):
+        return codes.clean_customer(v)
 
     @field_validator("name_ar", "area", "location", "notes", mode="before")
     @classmethod
@@ -48,12 +55,13 @@ class ResourceFields(BaseModel):
 
 
 class ResourceIn(ResourceFields):
-    code: str
+    code: str | None = None             # not used when the company has internal codes switched on
     name_en: str = Field(min_length=1, max_length=120)
 
-    @field_validator("code")
+    @field_validator("code", mode="before")
     @classmethod
-    def _c(cls, v): return _code(v, 20).upper()
+    def _c(cls, v):
+        return _code(v, 20).upper() if isinstance(v, str) and v.strip() else None
 
 
 @endpoint(auth="tenant_user")
@@ -68,13 +76,17 @@ def create_resource(call: Call):
     sid = call.path["site_id"]
     require_site(call, sid, edit=True)
     b: ResourceIn = call.body
-    if call.tx.val("SELECT 1 FROM resources WHERE site_id = %s::uuid AND code = %s", sid, b.code):
+    if codes.settings(call.tx)["enabled"]:
+        b.code = codes.next_code(call.tx, "resources", b.type or "machine")
+    elif not b.code:
+        raise ApiError(422, "invalid", "Some fields need attention.", fields={"code": "Enter a code."})
+    elif call.tx.val("SELECT 1 FROM resources WHERE site_id = %s::uuid AND code = %s", sid, b.code):
         raise ApiError(409, "duplicate", "Some fields need attention.", fields={"code": "This code is already used at this site."})
     row = call.tx.one(
-        "INSERT INTO resources (tenant_id, site_id, code, name_en, name_ar, type, area, location, efficiency_pct, notes)"
-        " VALUES (%s, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+        "INSERT INTO resources (tenant_id, site_id, code, name_en, name_ar, type, area, location, efficiency_pct, notes, customer_code)"
+        " VALUES (%s, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
         call.tenant_id, sid, b.code, b.name_en.strip(), b.name_ar, b.type or "machine", b.area, b.location,
-        b.efficiency_pct or Decimal(100), b.notes)
+        b.efficiency_pct or Decimal(100), b.notes, b.customer_code)
     return call.tx.one(RES_SQL + " WHERE r.id = %s", row["id"])
 
 
@@ -86,8 +98,10 @@ def update_resource(call: Call):
         raise not_found("Machine")
     require_site(call, r["site_id"], edit=True)
     patch_row(call, "resources", rid, call.body, ("name_en", "name_ar", "type", "area", "location", "efficiency_pct", "notes", "active",
-                                                  "dirty_hold_hours", "clean_hold_hours"))
-    return call.tx.one(RES_SQL + " WHERE r.id = %s::uuid", rid)
+                                                  "dirty_hold_hours", "clean_hold_hours", "customer_code"))
+    out = call.tx.one(RES_SQL + " WHERE r.id = %s::uuid", rid)
+    out["same_customer_code"] = codes.same_customer_code(call.tx, "resources", rid, out["customer_code"])
+    return out
 
 
 # ------------------------------------------------------------------ downtime

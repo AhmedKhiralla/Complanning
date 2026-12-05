@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 from starlette.responses import Response
 
+from .. import codes
 from ..api import ApiError, Call, endpoint, not_found
 from ..defaults import effective_features
 from ..netting import month_end, net_requirements, price_on
@@ -352,7 +353,7 @@ def _rows(call: Call, cols) -> tuple[list[tuple[int, dict]], list[dict]]:
 def import_demand(call: Call, sid: str, commit: bool) -> dict:
     require_plan(call, sid, edit=True)
     rows, _ = _rows(call, DEMAND_COLUMNS)
-    items = {r["code"].upper(): str(r["id"]) for r in call.tx.q("SELECT id, code FROM items WHERE type = 'finished'")}
+    items = codes.lookup_codes(call.tx, "items", "type = 'finished'")      # internal codes, then unique customer codes
     markets = {r["code"].upper(): str(r["id"]) for r in call.tx.q("SELECT id, code FROM markets")}
     known = {(str(r["item_id"]), str(r["market_id"])) for r in call.tx.q("SELECT item_id, market_id FROM item_markets")}
     existing = {(str(r["item_id"]), str(r["market_id"]), r["month"].strftime("%Y-%m"))
@@ -410,7 +411,7 @@ def import_demand(call: Call, sid: str, commit: bool) -> dict:
 def import_stock(call: Call, sid: str, commit: bool) -> dict:
     require_plan(call, sid, edit=True)
     rows, _ = _rows(call, STOCK_COLUMNS)
-    items = {r["code"].upper(): str(r["id"]) for r in call.tx.q("SELECT id, code FROM items")}
+    items = codes.lookup_codes(call.tx, "items")
     current = call.tx.val("SELECT count(*) FROM stock_lots WHERE site_id = %s::uuid", sid)
     recs, errors, seen = [], [], set()
     for n, r in rows:

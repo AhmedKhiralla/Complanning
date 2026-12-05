@@ -152,6 +152,17 @@ Changing a switch does not change plans already made. Make or re-plan a plan to 
 
 Rename seven words used across the screens, in English and Arabic: Batch, Work in process, Semi-finished product, Finished product, QC release, Campaign, Machine. Leave a box empty to keep the default. The change affects labels only, never data or exports' column names.
 
+### 5.3a Company settings › Codes
+
+Choose who gives codes to items and machines (company administrators only).
+
+- **Off (default):** you type each code; it must be unique and use letters, digits, dot, dash, slash or underscore.
+- **On — Complanning gives the codes:** each new item or machine gets the next code of its type, built from a prefix, a separator and a number: RM-00001 (raw material), PM- (packaging), WIP- (work in process), SF- (semi-finished), FG- (finished product); MC- (machine), LAB- (QC laboratory), ROOM-, TEAM- (operator group). The prefixes, separator, number length (3–8 digits) and the next number of each type can be changed. The next number cannot go back below a code already used. Internal codes never change once given.
+- **Customer code:** every item and machine has a **Customer code** field for the company's own code (ERP, SAP, warehouse), on or off. It is free text, may be messy and need not be unique: when two records share one, the item sheet warns. Lists show it next to the code, and search finds it.
+- **Imports:** with internal codes on, the Excel template's Code column is optional. Leave it blank for new records; a row whose Customer code belongs to exactly one record updates that record; a code shared by several records, or repeated in the file, is a problem to fix. A Code that is not an existing internal code is refused. Sales plan and stock imports, AI uploads and AI bill-of-materials imports find items by internal code or by a customer code that only one item has.
+- **Converting existing data:** after switching on, **Convert existing codes…** previews every item and machine whose code is not yet an internal code: the new internal code, and the old code moved to Customer code (where a different customer code is already set, the old code is kept only in the audit trail). Nothing changes until you confirm. Bills of materials, routings, plans, stock and orders stay linked because they point to the record, not the code; orders already issued keep their printed codes. The conversion is recorded in the audit trail (CODES_CONVERTED) and row by row.
+- **Production orders:** templates can show the customer code: the **Customer code** column for materials and the **Customer Code** header field for the product (Company settings › Production orders).
+
 ### 5.4 Company settings › Password and sessions
 
 These are the 21 CFR Part 11 sign-in controls. Changes apply at each user's next sign-in or password change.
